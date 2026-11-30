@@ -4,11 +4,11 @@ Last updated: 2026-11-30
 
 ## What this is
 
-Overdrive is a client-side performance mod for Minecraft 1.21.4 on Fabric (OpenGL). Current version: 0.2.0.
+Overdrive is a client-side performance mod for Minecraft 1.21.4 on Fabric (OpenGL). Current version: 0.3.1. The working copy is `/Users/toby/work/coolthings-try` (a clone of the GitHub repo; earlier copies `coolthings-base` and `coolthings-core` are behind).
 
 Goal: no lag spikes and steady frame times, without visible quality loss and without breaking other mods. The owner also asked for "+50% FPS in any case"; that is not promised and, as the logs show, not the problem: the game already runs at 250 to 1900 FPS, and what is felt are single long frames.
 
-How it got here: the first plan was to move entity, particle and tick work from the single render thread onto idle CPU threads. ZakoOpt, which is installed on the target PC, turned out to do that already. So Overdrive became a measuring tool first (profiler, then spike sampler) and fixes only what the measurements name. So far the measurements removed the biggest spike source with a setting (ZGC) instead of code.
+How it got here: the first plan was to move entity, particle and tick work from the single render thread onto idle CPU threads. ZakoOpt, which is installed on the target PC, turned out to do that already. So Overdrive became a measuring tool first (profiler, then spike sampler) and fixes only what the measurements name. The measurements removed the biggest spike source with a setting (ZGC), then named the next one: stalls of 15 to 35 ms in the entity pass, caused by ZakoOpt's busy-waiting helper threads. Since 0.3.1 Overdrive patches that (feature `helpers`); whether it works on the target PC is the open question.
 
 ## Where things stand (read this first)
 
@@ -24,13 +24,14 @@ How it got here: the first plan was to move entity, particle and tick work from 
 
 - i5-12400F (12 threads), RTX 3060, Windows 11, Java 25.0.1, 8 GB heap, plays without shaders, FPS uncapped so far (advised: cap at the monitor's refresh rate or 240).
 - About 100 mods, among them Sodium 0.6.13, Nvidium, Iris, ZakoOpt 1.1.6, Lithium, ModernFix, FerriteCore, ImmediatelyFast, Exordium, Enhanced Block Entities, EntityCulling, More Culling, DashLoader, Flashback, LambDynamicLights, 3D Skin Layers, Wavey Capes, Noxesium, Fabric Loader 0.20.1. The full list is in the header of every profile log.
-- JVM arguments field in the launcher, as of 2026-11-30: `-Duser.language=en -XX:+UseZGC -XX:+AlwaysPreTouch --add-modules jdk.incubator.vector`. The launcher itself appends `-Xms512m -Xmx8128m` and a few diagnostic options.
+- JVM arguments field in the launcher, as advised on 2026-11-30: `-Duser.language=en -XX:+UseZGC -XX:+AlwaysPreTouch --add-modules jdk.incubator.vector`. The logs since then show these `-X` options: `-XX:+UseZGC -XX:+AlwaysPreTouch -XX:+UnlockDiagnosticVMOptions -XX:-UseBASE64Intrinsics -XX:HeapDumpPath=... -Xms512m -Xmx8128m` (the launcher, Prism, appends the last ones).
+- The i5-12400F has 6 cores with two threads each and no efficiency cores, so ZakoOpt's core pinning has nothing to pick and is off.
 - Before that the field held a full G1 tuning set. Adding `-XX:+UseZGC` next to `-XX:+UseG1GC` stops the JVM with "Multiple garbage collectors selected", so always hand over the whole argument line, never "add this flag".
 
 ## How the work is done
 
 - Small steps, a short report after each, tests green before reporting.
-- The game cannot be started on the development Mac (see "Decisions and dead ends"), so every in-game check is a run by the owner on the target PC. He takes the jar from the GitHub release and pastes `logs/overdrive-profile.log` into the chat.
+- The game cannot be started on the development Mac (see "Decisions and dead ends"), so every in-game check is a run by the owner on the target PC. He takes the jar from the GitHub release and pastes `logs/overdrive-profile.log` into the chat. A paste is cut at roughly 60 to 80 KB, which has been about 30 seconds of play; he has been asked several times to attach the file instead and has not.
 - Delivery of a new version: bump `mod_version` in `gradle.properties`, build, commit, push, `gh release create v<version> build/libs/overdrive-<version>.jar`. Plain `git push` has no credentials on the Mac; use `git -c credential.helper= -c credential.helper='!gh auth git-credential' push origin master`.
 - Keep this file current after every step.
 
@@ -159,6 +160,10 @@ JAVA_HOME=~/.jdks/jdk-25.0.5.1+2/Contents/Home ./gradlew build --console=plain
 - `mixin/OverdriveMixinPlugin.java`: applies a mixin only when the feature named by its sub-package (`dev.overdrive.mixin.<feature key>`) is enabled.
 - `profiler/`: `FrameProfiler` (splits render-thread time into sections, 2-second windows, keeps the section split of the longest frame), `GcClock` (GC pause time), `SpikeSampler` (call stacks of long frames), `Section`, `Snapshot` (numbers for overlay and log), `ProfileLog` (writes `logs/overdrive-profile.log`).
 - `mixin/profiler/`: the measuring hooks. `mixin/overlay/`: the on-screen box.
+- `mixin/noyield/MinecraftClientYieldMixin.java`: feature `noyield`.
+- `mixin/helpers/ZakoOptStreamMixin.java` and `compat/HelperIdle.java`: feature `helpers`, the patch of ZakoOpt's helper loop.
+- `src/test/java/zako/opt/particle/Workers.java`: stand-in for ZakoOpt's class, so the `helpers` mixin can be tested without ZakoOpt.
+- `tools/decode-log.py`: turns the intermediary names in a profile log into Yarn names.
 
 ## Profiler sections
 
@@ -196,4 +201,4 @@ Every 30 s in a world a `profile` block follows: the same kind of call tree for 
 - OpenGL calls stay on one thread; only the CPU work before them is moved to workers.
 - No parallel entity or particle building and no entity LOD: ZakoOpt already ships them for 1.21.4.
 - The game cannot be run on the Mac used for development: the agent's shell has no desktop session, so `./gradlew runClient` hangs in `glfwInit` (tried 2026-11-30; no Docker or sudo either). It does get as far as "Overdrive loaded, features on: profiler, overlay", so the mod loads in a real Fabric client. All in-game measuring has to happen on the gaming PC.
-- Published 2026-11-30: public repo https://github.com/Nomadvorga/overdrive (branch `master`), each version is a release there with its jar (`v0.1.0`, `v0.1.1`, `v0.2.0`).
+- Published 2026-11-30: public repo https://github.com/Nomadvorga/overdrive (branch `master`), each version is a release there with its jar (`v0.1.0` to `v0.3.1`).
