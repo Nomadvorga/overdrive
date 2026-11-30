@@ -12,12 +12,12 @@ How it got here: the first plan was to move entity, particle and tick work from 
 
 ## Where things stand (read this first)
 
-1. Done: profiler and spike sampler, and since 0.3.0 the first two optimizations, `priority` and `noyield` (see "Optimizations"). Neither has run on the target PC yet.
+1. Done: profiler and spike sampler; optimizations `noyield` (0.3.0) and `helpers` (0.3.1), see "Optimizations". `priority` (0.3.0) was removed again: vanilla already gives the render thread priority 10.
 2. Done on the target PC: ZGC is on, GC pauses are gone.
-3. Fourth log (0.2.1, see "Fourth log") shows the main repeating hitch: 20 to 55 ms stalls inside the entity pass during which the render thread could not be sampled. Prime suspect: ZakoOpt's "Multithreaded models" helpers, which busy-wait. Not proven.
-4. The owner asked (2026-11-30) for "very very" CPU and GPU optimization, +50% FPS everywhere, and does not want more measuring rounds. Told him again: not attainable everywhere on top of his mod set (steady play is already 430 to 520 FPS with no hot spot except unattributed "other", about 40%); the big loss is the entity-pass stalls, which is where +50% and more is possible.
-   Waiting on the owner: a 0.3.0 log. It answers three things at once: whether `priority` + `noyield` removed the stalls (`stalled` lines, entity spikes), whether ZakoOpt's helpers are the runnable threads, and what "other" consists of (`profile` blocks). He pastes logs into chat and they get cut at roughly 60 to 80 KB; ask for the file itself.
-   Next after that: if stalls remain, cap or park ZakoOpt's helpers (a mixin into `zako.opt.particle.Workers`, or an upstream issue); then optimize the biggest items of the `profile` block; then the one-off hitches (world entry, first chat open).
+3. The main repeating hitch is understood (see "Fifth log"): while ZakoOpt's 8 to 10 helper threads busy-wait during the entity pass, the render thread stalls for up to two Windows time slices (about 30 ms). `helpers` in 0.3.1 is the fix; it passes its tests against a stand-in for ZakoOpt's class but has not run against the real ZakoOpt or on the target PC.
+4. The owner wants optimizations, not measuring rounds, and "+50% FPS everywhere". Told him twice that this is not attainable everywhere on his mod set; removing the stalls is where +50% and more is possible (stall frames were up to 18% of the time in entity scenes).
+   Waiting on the owner: a 0.3.1 log. Look for the `helpers:` line (patch in use), whether entity spikes and `stalled` lines with `zakoopt-worker` are gone, and the first `profile` block (the 0.3.0 paste ended one second before it). He pastes logs into chat and they get cut at roughly 60 to 80 KB.
+   Next: if stalls remain, switch ZakoOpt's `parallel_models` off from Overdrive or ask him to; then the biggest items of the `profile` block; then one-off hitches (world entry: Sodium `RenderSectionManager.<init>` under `WorldRenderer.reload`, skinlayers3d hand mesh, Exordium buffers; chat restore; ZakoOpt `ImmediateRing` `glMapBufferRange` 50 ms).
 5. Can be done any time without a log: the exact FPS limiter (step 7), useful once the owner caps FPS.
 
 ## Target PC and its settings
@@ -40,6 +40,7 @@ How it got here: the first plan was to move entity, particle and tick work from 
 - A feature that is off, or that conflicts with an installed mod, is not applied at all.
 - A hook that fails to attach never crashes the game (`required: false`, `defaultRequire: 0`).
 - Depends only on Fabric Loader, not Fabric API.
+- Patching another mod is allowed only as a `@Pseudo` mixin with string targets and `remap = false`, so it does nothing when that mod or method is absent; add a stand-in class with the same names under `src/test/java` and a `MixinApplyTest` row for it.
 
 ## Status
 
@@ -56,7 +57,7 @@ How it got here: the first plan was to move entity, particle and tick work from 
 | 3. Parallel entity vertex building | Dropped: ZakoOpt already does it on 1.21.4 (see below) |
 | 4. Parallel particles | Dropped: ZakoOpt already does it on 1.21.4 |
 | 5. Lower update rate for far entities | Dropped: ZakoOpt has entity, player and item LOD plus animation freeze |
-| 6. Spike removal for the hitches left after ZGC (see "Second log", "Fourth log") | Started in 0.3.0: `priority`, `noyield`; effect not yet measured |
+| 6. Spike removal for the hitches left after ZGC (see "Second log", "Fourth log", "Fifth log") | 0.3.0 `noyield` (no visible effect), 0.3.1 `helpers` (aimed at the entity-pass stalls, not yet measured) |
 | 7. Exact FPS limiter (even frame times when an FPS cap is set; vanilla's limiter drifts and jitters) | Next, does not need the log |
 
 Reading a 0.2.0 log: Minecraft's own classes appear under intermediary names (`class_761.method_22710`) because the game is not deobfuscated on the target PC. Translate them with `tools/decode-log.py` (it reads the Yarn mappings in `~/.gradle/caches/fabric-loom/1.21.4/`) before drawing conclusions. Mod classes keep their real names, and handlers merged in by other mods carry the mod id in the method name.
@@ -111,10 +112,24 @@ Notes for step 7 (exact FPS limiter): vanilla `RenderSystem.limitDisplayFPS` sto
 
 | Feature | Since | What it does | Why |
 |---|---|---|---|
-| `priority` | 0.3.0 | `Overdrive.onInitializeClient` sets the render thread to `Thread.MAX_PRIORITY` (Windows: THREAD_PRIORITY_HIGHEST; the JVM honours Java priorities on Windows by default) | Fourth log: stalls of one or two Windows time slices in the entity pass while ZakoOpt's 8 helpers busy-wait. A higher-priority render thread takes a core from a normal-priority thread at once instead of queueing. Does not help if the render thread is waiting for a helper that lost its core. |
+| `helpers` | 0.3.1 | `mixin/helpers/ZakoOptStreamMixin` (`@Pseudo`, target `zako.opt.particle.Workers$Stream`) replaces the `Thread.onSpinWait()` in ZakoOpt's helper loop `work()` with `compat/HelperIdle.idle()`: spin for 20 us without work, then `Thread.yield()` until 200 us, then 0.5 ms naps; the idle clock restarts when the helper enters `work()` or takes an item | Fifth log: the stalls. Idle helpers that sleep leave free cores, so a thread that holds a lock the render thread needs can finish at once. ZakoOpt's parallelism stays: while items keep coming a helper never gets past the spin phase. |
 | `noyield` | 0.3.0 | `mixin/noyield/MinecraftClientYieldMixin` redirects the `Thread.yield()` call in `MinecraftClient.render` to nothing | Vanilla offers its core to any waiting thread after every frame; `Thread.yield` showed up in the "other" samples of several spikes. |
 
-Effect of both is not measured yet; the 0.3.0 log will show it.
+`noyield` showed no visible effect in the 0.3.0 log (stalls unchanged); it stays because it is free. `helpers` is not measured yet.
+
+Removed: `priority` (0.3.0 only) set the render thread to `Thread.MAX_PRIORITY`. Vanilla `MinecraftClient.run` already does that when the CPU has more than 4 threads, so it changed nothing on the target PC.
+
+Dead end, do not try: raising the priority of ZakoOpt's helpers. They busy-wait, so at high priority they would starve the very thread the render thread waits for. Lowering it is not safe either: a helper that holds an item could then be starved by ordinary threads while the render thread waits for that item.
+
+## Fifth log (2026-11-30, 0.3.0, 18:01:39 to 18:02:08, cut again one second before the first `profile` block)
+
+- The stalls are unchanged by `priority` and `noyield`: 15 to 36 ms frames that are all `entities`, about 100 in 30 s, frame lengths clustering at one and two Windows time slices (15.6 and 31.2 ms) plus a normal frame.
+- New `stalled` lines: the render thread gave no stack for 5 to 28 ms while the sampler itself woke on time (about 1 ms late). So the whole JVM was not stopped (no safepoint); only the render thread was out of reach: not in a native call and not parked (both can be sampled), but waiting inside the JVM or the kernel.
+- Runnable threads during the stalls: `8` to `10 zakoopt-worker` in nearly every one, often with `8 Chunk Render Task Executor`, up to `9 Worker-Main`, `3 scalablelux`: 20 to 30 runnable threads on 12 CPU threads. (ZakoOpt 1.1.6's pool is 8; a count of 10 means another `zakoopt-worker` family member exists.)
+- One stall was visible because it happened in a native call: `BufferAllocator.grow` -> jemalloc `realloc`, 15 samples over 30 ms. A realloc does not take 30 ms by itself; it waited for jemalloc's lock.
+- Mechanism that fits all of this: the render thread (priority 10 in vanilla) needs a lock (jemalloc arena, a JVM-internal one) that an ordinary thread holds, e.g. a chunk builder. That thread was taken off its core and cannot get one back, because ZakoOpt's helpers busy-wait on every core for the render thread to feed them. Nothing moves until Windows ends a helper's time slice. Windows without 24 queued models (helpers not started) have no such stalls even while chunks load.
+- Fix shipped in 0.3.1: `helpers` (idle helpers leave their core).
+- Other items: world entry 364 ms, of it `WorldRenderer.reload` -> Sodium `RenderSectionManager.<init>` 74 of 176 samples, and 114 of 176 inside the packet that starts the world; the next frame 166 ms (ZakoOpt `AmbientBiomes.biome` 19 of 27 tick samples, chunk packets, and restoring the chat log, `ChatLog.restore` -> `ChatHud.addVisibleMessage`, 10 samples); ZakoOpt `ImmediateRing.allocate` -> `glMapBufferRange` 53 ms again; first chat open 55 ms; starlight (`ScalableLux`) light updates in "other" after chunk packets.
 
 ## What ZakoOpt already covers (read 2026-11-30, commit 19c861f)
 

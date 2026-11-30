@@ -8,8 +8,8 @@ package dev.overdrive.config;
 public enum Feature {
     PROFILER("profiler", true),
     OVERLAY("overlay", true),
-    /** The render thread gets the highest priority, so busy helper threads cannot push it off its core. */
-    PRIORITY("priority", true),
+    /** Idle helper threads of ZakoOpt give up their core instead of busy-waiting on it. */
+    HELPERS("helpers", true),
     /** The render thread no longer hands its core to other threads after every frame. */
     NOYIELD("noyield", true);
 

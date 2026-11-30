@@ -1,5 +1,6 @@
 package dev.overdrive.profiler;
 
+import dev.overdrive.compat.HelperIdle;
 import java.io.BufferedWriter;
 import java.io.IOException;
 import java.lang.management.ManagementFactory;
@@ -26,6 +27,7 @@ final class ProfileLog {
     private static final int PROFILE_LINES = 24;
 
     private static BufferedWriter out;
+    private static boolean helpersNoted;
 
     private ProfileLog() {
     }
@@ -71,6 +73,10 @@ final class ProfileLog {
         String time = LocalTime.now().format(TIME);
         WRITER.execute(() -> {
             try {
+                if (!helpersNoted && HelperIdle.used()) {
+                    helpersNoted = true;
+                    line(time + " helpers: ZakoOpt's helper threads are patched, they leave their core when idle");
+                }
                 line(time + " " + snapshot.logLine());
             } catch (IOException e) {
                 out = null;

@@ -4,7 +4,7 @@ Client-side performance mod for Minecraft 1.21.4 on Fabric. It needs only Fabric
 
 Current state:
 
-- `priority`: the render thread runs at the highest priority, so busy helper threads of other mods cannot push it off its core.
+- `helpers`: ZakoOpt's helper threads no longer busy-wait on every core while entities are drawn, which stalled frames for 15 to 35 ms.
 - `noyield`: the game no longer gives its core away after every frame.
 - A frame profiler: it shows where each frame's time goes, in an on-screen box and in `logs/overdrive-profile.log`, names the code behind every long frame and prints a profile of all frames every 30 seconds.
 
