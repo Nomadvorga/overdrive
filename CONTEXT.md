@@ -21,9 +21,11 @@ How it got here: the first plan was to move entity, particle and tick work from 
 7. The seventh log is the first from a crowded lobby (100 to 230 entities, 300 to 560 FPS) and the first with steady-state leads. 0.5.0 (2026-11-30) acts on the proven one, `strings`, and reports what the next round needs: `preload` says in both logs which stage it is in and for how long, and any exception; the flat list names real callers instead of `GlStateManager`; `alloc=` gives the render thread's allocation rate. 0.5.0 has NOT run in a real game yet.
    Waiting on the owner: `logs/overdrive-summary.log` from 0.5.0 in the same lobby. Look for: `render thread allocates` (was the heap growth of about 250 MB/s the banner strings?), the share of `blockEntities`, the `preload:` lines, and the callers of `glBindFramebuffer` (5 to 6% of the render thread) and `glClear` (3%).
    Advice given with the 0.5.0 report, results unknown: minimum memory = maximum memory in Prism (the heap grew from 2.5 to 8 GB during the first 35 s and the worst stalls, up to 69 ms, sit in that phase); try the same lobby without Iris if he does not use shaders (its entity batching is 11 to 16% of the render thread there); lower "Entity Distance" for crowded lobbies.
-   Candidates not started: client-side entity brains (a villager or warden spawn packet builds a full AI brain on the client, 11 to 50 ms per join frame; risky, client code may read memories); skipping the depth sort of translucent entity quads (about 5%, can show blending errors, so only as an opt-in).
+   Candidates not started: client-side entity brains (a villager or warden spawn packet builds a full AI brain on the client, 11 to 50 ms per join frame; risky, client code may read memories); skipping the depth sort of translucent entity quads (about 5%, can show blending errors, so only as an opt-in); skipping framebuffer binds that change nothing (`glBindFramebuffer` is 5 to 6%; risky, other mods bind with raw GL calls, so a remembered binding can be wrong; first see its callers in the 0.5.0 log).
+   Unexplained long frames to watch for in the next log: `SpriteAtlasTexture.tickAnimatedSprites` 43 to 67 ms, ZakoOpt `ImmediateRing` `glMapBufferRange` 51 ms.
    Open question to him: what he pressed at 18:28:08 of the sixth log (five world renderer rebuilds in 2 s).
 8. The owner does not want an FPS cap ("no fps capping", 2026-11-30). Do not suggest one again; the exact FPS limiter (old step 7) is dropped.
+9. Repo state when this file was last saved: `master` holds 0.5.0, released as `v0.5.0`, nothing unpushed, no work in progress. The next step starts from the owner's 0.5.0 summary log.
 
 ## Target PC and its settings
 
@@ -243,4 +245,7 @@ Since 0.4.0 a profile block ends with `hottest methods:`, a flat list (up to 14 
 - OpenGL calls stay on one thread; only the CPU work before them is moved to workers.
 - No parallel entity or particle building and no entity LOD: ZakoOpt already ships them for 1.21.4.
 - The game cannot be run on the Mac used for development: the agent's shell has no desktop session, so `./gradlew runClient` hangs in `glfwInit` (tried 2026-11-30; no Docker or sudo either). It does get as far as "Overdrive loaded, features on: profiler, overlay", so the mod loads in a real Fabric client. All in-game measuring has to happen on the gaming PC.
-- Published 2026-11-30: public repo https://github.com/Nomadvorga/overdrive (branch `master`), each version is a release there with its jar (`v0.1.0` to `v0.3.1`).
+- Published 2026-11-30: public repo https://github.com/Nomadvorga/overdrive (branch `master`), each version is a release there with its jar (`v0.1.0` to `v0.5.0`).
+- With `required: false` a hook that fails to attach only warns, so a green build does not prove a mixin applies; the `MixinApplyTest` row is the proof.
+- MixinExtras comes with Fabric Loader and is used (`@WrapOperation`, `@WrapMethod`, `@ModifyExpressionValue`); no extra dependency is needed for it.
+- Not touched: Exordium's scoreboard `toString` check (runs at Exordium's poll rate, not per frame); the priority of ZakoOpt's helper threads and of the render thread (no effect, vanilla already sets the latter).
