@@ -66,6 +66,72 @@ class SpikeSamplerTest {
     }
 
     @Test
+    void stopsGoingDeeperOnceACallHoldsLessThanMostOfTheSection() {
+        List<SpikeSampler.Sample> samples = new ArrayList<>();
+        for (int i = 0; i < 14; i++) {
+            samples.add(sample(Section.OTHER, "a.Init.build", "a.Init.load", "a.Game.render"));
+        }
+        for (int i = 0; i < 3; i++) {
+            samples.add(sample(Section.OTHER, "a.Sky.draw", "a.Init.load", "a.Game.render"));
+            samples.add(sample(Section.OTHER, "a.Fog.draw", "a.Game.render"));
+        }
+
+        // build has 82% of load's samples but only 70% of the section's, so load is the headline and build a part of it
+        assertEquals(List.of(
+                "  17x other: a.Init.load < Game.render",
+                "    14x a.Init.build"), SpikeSampler.describe(samples));
+    }
+
+    @Test
+    void reportsAStallOnlyWhenTheRenderThreadWasOutOfReach() {
+        assertEquals(null, new SpikeSampler.Spike(List.of(), 2_000_000, 1_000_000, "8 w").stall());
+        assertEquals("  stalled: no stack from the render thread for 29.4 ms, sampler woke 0.3 ms late;"
+                + " other runnable threads: 8 zakoopt-worker, 2 Netty Client IO",
+                new SpikeSampler.Spike(List.of(), 29_400_000, 300_000, "8 zakoopt-worker, 2 Netty Client IO").stall());
+    }
+
+    @Test
+    void countsThreadsByNameWithoutTheirNumber() {
+        assertEquals("zakoopt-worker", SpikeSampler.family("zakoopt-worker-7"));
+        assertEquals("Netty Client IO", SpikeSampler.family("Netty Client IO #3"));
+        assertEquals("42", SpikeSampler.family("42"));
+        assertEquals("3 b, 2 a, 2 c", SpikeSampler.busiest(java.util.Map.of("a", 2, "b", 3, "c", 2)));
+    }
+
+    @Test
+    void findsTheThreadsThatAreBusy() throws Exception {
+        boolean[] stop = {false};
+        Thread[] spinners = new Thread[2];
+        for (int i = 0; i < spinners.length; i++) {
+            spinners[i] = new Thread(() -> {
+                while (!stop[0]) {
+                    Thread.onSpinWait();
+                }
+            }, "test-spinner-" + (i + 1));
+            spinners[i].setDaemon(true);
+            spinners[i].start();
+        }
+        Thread sleeper = new Thread(() -> {
+            try {
+                Thread.sleep(60_000);
+            } catch (InterruptedException e) {
+                // the test is over
+            }
+        }, "test-sleeper-1");
+        sleeper.setDaemon(true);
+        sleeper.start();
+        Thread.sleep(50);
+
+        java.util.Map<String, Integer> counts = new java.util.HashMap<>();
+        SpikeSampler.countRunnable(counts);
+        stop[0] = true;
+        sleeper.interrupt();
+
+        assertEquals(2, counts.get("test-spinner"));
+        assertEquals(null, counts.get("test-sleeper"));
+    }
+
+    @Test
     void stopsAfterEightLinesAndCountsTheRest() {
         List<SpikeSampler.Sample> samples = new ArrayList<>();
         for (int i = 0; i < 10; i++) {

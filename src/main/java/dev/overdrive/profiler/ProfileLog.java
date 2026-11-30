@@ -7,7 +7,6 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.LocalTime;
 import java.time.format.DateTimeFormatter;
-import java.util.List;
 import java.util.Locale;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -56,6 +55,8 @@ final class ProfileLog {
                 line("times are average ms per frame, exclusive; one line per 2 s while in a world");
                 line("a 'spike' line follows every frame of 15 ms or more: its sections, then the code it was seen in"
                         + " (samples, section, innermost call first; indented lines split the line above)");
+                line("a 'stalled' line means the render thread could not be looked at for that long: it was not running,"
+                        + " or was busy inside the JVM");
             } catch (IOException | RuntimeException e) {
                 System.err.println("[Overdrive] profile log disabled: " + e);
                 out = null;
@@ -75,13 +76,16 @@ final class ProfileLog {
     }
 
     /** One long frame: its length without the FPS limiter, its sections, and where the sampler saw it. */
-    static void spike(double ms, double[] sectionMs, List<SpikeSampler.Sample> samples) {
+    static void spike(double ms, double[] sectionMs, SpikeSampler.Spike spike) {
         String time = LocalTime.now().format(TIME);
         WRITER.execute(() -> {
             try {
                 line(String.format(Locale.ROOT, "%s spike %.1fms (%s), %d samples:",
-                        time, ms, Snapshot.sections(sectionMs, Integer.MAX_VALUE), samples.size()));
-                for (String place : SpikeSampler.describe(samples)) {
+                        time, ms, Snapshot.sections(sectionMs, Integer.MAX_VALUE), spike.samples().size()));
+                if (spike.stall() != null) {
+                    line(spike.stall());
+                }
+                for (String place : SpikeSampler.describe(spike.samples())) {
                     line(place);
                 }
             } catch (IOException e) {

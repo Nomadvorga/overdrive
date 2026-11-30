@@ -12,11 +12,11 @@ How it got here: the first plan was to move entity, particle and tick work from 
 
 ## Where things stand (read this first)
 
-1. Done: profiler and spike sampler, released as 0.2.1. No optimization code exists in the mod yet.
-2. Done on the target PC: ZGC is on, GC pauses are gone, steady play is smooth.
-3. Third log arrived (0.2.0, see "Third log"), but the paste was cut after the first 2 seconds in the world, which only show a cold start. Waiting on the owner: the whole `logs/overdrive-profile.log` as a file.
-4. Done: 0.2.1 of the profiler (samples the frame that enters a world; spike blocks are a pruned call tree). Ask for a 0.2.1 log as well, since only it shows the world-entering frame.
-   Next: name the code behind each hitch listed under "Second log" and fix them one at a time as switchable features (step 6).
+1. Done: profiler and spike sampler, released as 0.2.2. No optimization code exists in the mod yet.
+2. Done on the target PC: ZGC is on, GC pauses are gone.
+3. Fourth log (0.2.1, see "Fourth log") shows the main repeating hitch: 20 to 55 ms stalls inside the entity pass during which the render thread could not be sampled. Prime suspect: ZakoOpt's "Multithreaded models" helpers, which busy-wait. Not proven.
+4. Waiting on the owner: (a) the same place played with ZakoOpt's "Multithreaded models" off, (b) a 0.2.2 log, whose `stalled` lines say how long the render thread was out of reach and which threads were runnable. The owner pastes logs into chat and they get cut at roughly 60 to 80 KB; ask for the file itself.
+   Next after that: fix or report what the answer points at; then the one-off hitches (world entry, first chat open).
 5. Can be done any time without a log: the exact FPS limiter (step 7), useful once the owner caps FPS.
 
 ## Target PC and its settings
@@ -49,7 +49,8 @@ How it got here: the first plan was to move entity, particle and tick work from 
 | 2b. Spike attribution: per window, what the longest frame was spent on, plus GC pauses | Done, ran on the gaming PC (0.1.0) |
 | 2c. Finer attribution (0.1.1): sections packets, hand, screen, blit, events; slowest entity of the longest frame; GC collector and JVM arguments in the log header; on-screen warning when a pausing collector freezes the game | Done, ran on the gaming PC (0.1.1) |
 | 2d. Spike sampler (0.2.0): a second thread records the section and call stack of the render thread while a frame runs long; frames of 15 ms or more get a `spike` block in the log | Done, ran on the gaming PC (0.2.0) |
-| 2e. Sampler 0.2.1: world-entering frame sampled, spike blocks as a pruned call tree, log decoder script | Done, not yet run in a real game |
+| 2e. Sampler 0.2.1: world-entering frame sampled, spike blocks as a pruned call tree, log decoder script | Done, ran on the gaming PC (0.2.1) |
+| 2f. Sampler 0.2.2: `stalled` lines (render thread out of reach, sampler late, runnable threads), every long frame reported even without samples, sampler thread at highest priority | Done, not yet run in a real game |
 | 3. Parallel entity vertex building | Dropped: ZakoOpt already does it on 1.21.4 (see below) |
 | 4. Parallel particles | Dropped: ZakoOpt already does it on 1.21.4 |
 | 5. Lower update rate for far entities | Dropped: ZakoOpt has entity, player and item LOD plus animation freeze |
@@ -90,6 +91,20 @@ Notes for step 7 (exact FPS limiter): vanilla `RenderSystem.limitDisplayFPS` sto
 - terrainSetup: Nvidium uploads (`SectionManager.uploadChunkBuildResult`, sparse buffer commit), Sodium translucent sort triggers, `createRebuildTask` copying ScalableLux light arrays. "other": Sodium's console text (a Sodium message was on screen), Iris translucency ordering, ScalableLux light updates, `getEntitiesToRender`.
 - Two faults of the 0.2.0 sampler showed up: the 316 ms frame had no spike block, because the frame that enters a world starts on a menu and menu frames were not sampled and grouping by the whole 10-deep stack split samples into "1x" lines and hid most under "elsewhere". Both are fixed in 0.2.1.
 
+## Fourth log (2026-11-30, 0.2.1, 17:34:18 to 17:34:47, cut again)
+
+- Repeating hitch, tens of times in 30 s: frames of 20 to 55 ms that are almost all `entities`, with one entity taking the whole time (chest_minecart 21 to 53 ms, sheep 30 to 33 ms). Sampling runs every 1 ms, yet these frames have 1 or 2 samples, and those often lie after the entity pass (blockEntities, swap, events). So for the length of the stall neither the render thread handed over a stack nor did the sampler get a second sample. Windows without them run at 430 to 520 FPS with a longest frame of 8 to 12 ms.
+- Prime suspect (not proven): ZakoOpt `parallel_models`. In its source (`common/.../particle/Workers.java`, commit 19c861f) the pool has `min(8, cpus - 2)` threads = 8 on this 12-thread CPU; `ParallelModels.add` starts them at the 24th model of a pass, and from then until the pass ends every helper loops on `Thread.onSpinWait()` whenever it has no item. The render thread also spins in `Stream.await` / `finish` until helpers finish what they claimed. With 9 threads spinning, any thread Windows takes off a core (render thread or a helper holding an item) costs one or two 15.6 ms time slices, which fits the stall lengths. An earlier idea, that Overdrive's own sampler causes them, does not fit: a frame is only sampled after 5 ms and the single samples are not at native calls.
+- 0.2.2 was made to prove or refute this: the sampler thread now has the highest priority, and a `stalled` line reports the longest wait for the render thread's stack, how late the sampler woke, and the other runnable threads by name (e.g. `8 zakoopt-worker`).
+- One-off hitches seen:
+  - world entry 341 ms: Sodium `RenderSectionManager.<init>` (67 of 172 samples in that one call, more under `SodiumWorldRenderer.loadLevel`), skinlayers3d building the 3D hand mesh 21 ms, Exordium creating its framebuffers 17 ms;
+  - next frame 113 ms: ZakoOpt `AmbientBiomes.biome` -> `BiomeAccess.getBiome` in `ClientWorld.randomBlockDisplayTick` 19 of 25 tick samples, chunk data packets 38 ms;
+  - 408 ms: first chest minecart drawn, class loading triggered in `Sprite.getTextureSpecificVertexConsumer` (41 samples only, so mostly out of reach as well);
+  - 58 ms: ZakoOpt `ImmediateRing.allocate` -> `glMapBufferRange` (all 25 samples);
+  - 60 ms: `BufferAllocator.grow` -> jemalloc realloc (17 samples);
+  - 48 ms first chat open (`ChatScreen.<clinit>`, ChatPatches `ContextMenu`), 23 ms sending a command (fly-speed mod).
+- Sampler fault found: going down the call tree kept 80% per step, which compounds, so `67x` was shown for a section with about 140 samples. Fixed in 0.2.2 (80% of the starting count).
+
 ## What ZakoOpt already covers (read 2026-11-30, commit 19c861f)
 
 ZakoOpt (https://github.com/3ako/ZakoOpt, LGPL-3.0) is installed on the target PC. On 1.21.4 it already has:
@@ -123,7 +138,7 @@ JAVA_HOME=~/.jdks/jdk-25.0.5.1+2/Contents/Home ./gradlew build --console=plain
 
 Times are exclusive averages in ms per frame. Each log line ends with `gc=` (GC pause ms in the window) and `worst frame:` (the sections of the longest frame in ms, the GC pause inside it, and the entity that took longest to draw in it when that is 1 ms or more).
 
-Every frame of 15 ms or more (not counting the FPS limiter) is followed by a `spike` block: the frame's sections, then up to eight lines of `samples x section: innermost call < caller < ...`, taken every 1 ms from the 5th ms of the frame on (the frame that enters a world included, although it starts on a menu). The lines are a pruned call tree per section: each names the deepest call that still holds at least 80% of its samples, and indented lines split the line above (parts with at least 20% of the section's samples, two levels deep). `[class loading]` and `[lambda linking]` stand for everything inside the class loader or call-site linker, so the next name is the code that triggered it. Only the first name of a line has its package.
+Every frame of 15 ms or more (not counting the FPS limiter) is followed by a `spike` block: the frame's sections, then up to eight lines of `samples x section: innermost call < caller < ...`, taken every 1 ms from the 5th ms of the frame on (the frame that enters a world included, although it starts on a menu). The lines are a pruned call tree per section: each names the deepest call that still holds at least 80% of its samples, and indented lines split the line above (parts with at least 20% of the section's samples, two levels deep). `[class loading]` and `[lambda linking]` stand for everything inside the class loader or call-site linker, so the next name is the code that triggered it. Only the first name of a line has its package. A `stalled` line follows the spike line when the render thread took 3 ms or more to hand over its stack or the sampler woke 3 ms or more late: a thread only hands over its stack while it runs Java code, so a long wait means it was not running or was inside the JVM (class loading, memory); the line also lists the other runnable threads by name without their number.
 
 `tools/decode-log.py <log>` prints a log with the intermediary names replaced by Yarn names.
 

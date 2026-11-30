@@ -1,7 +1,6 @@
 package dev.overdrive.profiler;
 
 import java.util.Arrays;
-import java.util.List;
 
 /**
  * Splits render-thread time into {@link Section}s and publishes a {@link Snapshot}
@@ -171,16 +170,13 @@ public final class FrameProfiler {
     }
 
     private static void reportSpike(long busyNanos) {
-        List<SpikeSampler.Sample> samples = SpikeSampler.take(SpikeSampler.frameId());
-        if (samples.isEmpty()) {
-            return;
-        }
+        SpikeSampler.Spike spike = SpikeSampler.take(SpikeSampler.frameId());
         double[] sectionMs = new double[SECTIONS.length];
         for (int i = 0; i < SECTIONS.length; i++) {
             sectionMs[i] = (sectionNanos[i] - frameBase[i]) / 1e6;
         }
         sectionMs[FPS_LIMIT] = 0;
-        ProfileLog.spike(busyNanos / 1e6, sectionMs, samples);
+        ProfileLog.spike(busyNanos / 1e6, sectionMs, spike);
     }
 
     private static int current() {

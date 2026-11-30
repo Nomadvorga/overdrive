@@ -2,8 +2,10 @@ package dev.overdrive.profiler;
 
 import java.util.ArrayList;
 import java.util.EnumMap;
+import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 
 /**
@@ -16,6 +18,9 @@ final class SpikeSampler {
     static final long REPORT_NANOS = 15_000_000L;
     private static final long ARM_NANOS = 5_000_000L;
     private static final long INTERVAL_MILLIS = 1;
+    /** A wait for the render thread's stack, or a late wake-up of the sampler, is reported from this length on. */
+    private static final long STALL_NANOS = 3_000_000L;
+    private static final int MAX_BUSY = 5;
     private static final int MAX_SAMPLES = 256;
     private static final int MAX_LINES = 8;
     private static final int MAX_DEPTH = 2;
@@ -26,6 +31,25 @@ final class SpikeSampler {
     record Sample(Section section, StackTraceElement[] stack) {
     }
 
+    /**
+     * What was seen during one frame. {@code waitedNanos} is the longest the render thread took to hand over its
+     * stack: it only does that while it runs Java code, so a long wait means it was not running at all or was busy
+     * inside the JVM. {@code lateNanos} is the longest the sampler itself overslept, which happens when every thread
+     * is held up. {@code busy} lists the other threads that were runnable meanwhile.
+     */
+    record Spike(List<Sample> samples, long waitedNanos, long lateNanos, String busy) {
+        static final Spike NONE = new Spike(List.of(), 0, 0, "");
+
+        /** The line about a stall, or null when the render thread could be sampled all along. */
+        String stall() {
+            if (waitedNanos < STALL_NANOS && lateNanos < STALL_NANOS) {
+                return null;
+            }
+            return String.format(Locale.ROOT, "  stalled: no stack from the render thread for %.1f ms, sampler woke %.1f ms late;"
+                    + " other runnable threads: %s", waitedNanos / 1e6, lateNanos / 1e6, busy.isEmpty() ? "none" : busy);
+        }
+    }
+
     private static volatile Thread watched;
     /** {@code System.nanoTime()} at the start of the current frame; 0 while nothing is measured. */
     private static volatile long frameStart;
@@ -34,6 +58,9 @@ final class SpikeSampler {
 
     private static final Object LOCK = new Object();
     private static final List<Sample> samples = new ArrayList<>();
+    private static final Map<String, Integer> busy = new HashMap<>();
+    private static long waitedNanos;
+    private static long lateNanos;
     private static int samplesFrame = -1;
 
     private SpikeSampler() {
@@ -45,6 +72,8 @@ final class SpikeSampler {
         if (first) {
             Thread thread = new Thread(SpikeSampler::run, "Overdrive spike sampler");
             thread.setDaemon(true);
+            // It sleeps nearly all the time; with normal priority it gets no turn exactly when the game is starved of cores.
+            thread.setPriority(Thread.MAX_PRIORITY);
             thread.start();
         }
     }
@@ -66,50 +95,106 @@ final class SpikeSampler {
     }
 
     /** Render thread, after a long frame: what was seen during the frame with this id. */
-    static List<Sample> take(int id) {
+    static Spike take(int id) {
         synchronized (LOCK) {
             if (samplesFrame != id) {
-                return List.of();
+                return Spike.NONE;
             }
-            List<Sample> taken = List.copyOf(samples);
-            samples.clear();
+            Spike taken = new Spike(List.copyOf(samples), waitedNanos, lateNanos, busiest(busy));
+            forget();
             return taken;
         }
     }
 
+    private static void forget() {
+        samples.clear();
+        busy.clear();
+        waitedNanos = 0;
+        lateNanos = 0;
+    }
+
     private static void run() {
+        Map<String, Integer> runnable = new HashMap<>();
         while (true) {
+            long slept = System.nanoTime();
             try {
                 Thread.sleep(INTERVAL_MILLIS);
             } catch (InterruptedException e) {
                 return;
             }
+            long now = System.nanoTime();
+            long late = now - slept - INTERVAL_MILLIS * 1_000_000L;
             long start = frameStart;
             int id = frameId;
             // The limiter only waits; a frame start that changed under us means the id may belong to another frame.
-            if (start == 0 || frameStart != start || section == Section.FPS_LIMIT || System.nanoTime() - start < ARM_NANOS) {
+            if (start == 0 || frameStart != start || section == Section.FPS_LIMIT || now - start < ARM_NANOS) {
                 continue;
             }
             Section in = section;
+            countRunnable(runnable);
+            long asked = System.nanoTime();
             StackTraceElement[] stack = watched.getStackTrace();
-            if (frameId != id || stack.length == 0) {
-                continue;
-            }
+            long waited = System.nanoTime() - asked;
+            boolean sameFrame = frameId == id;
             synchronized (LOCK) {
                 if (samplesFrame != id) {
-                    samples.clear();
+                    forget();
                     samplesFrame = id;
                 }
-                if (samples.size() < MAX_SAMPLES) {
+                waitedNanos = Math.max(waitedNanos, waited);
+                lateNanos = Math.max(lateNanos, late);
+                runnable.forEach((name, count) -> busy.merge(name, count, Math::max));
+                if (sameFrame && stack.length > 0 && samples.size() < MAX_SAMPLES) {
                     samples.add(new Sample(in, stack));
                 }
             }
         }
     }
 
+    private static Thread[] threads = new Thread[256];
+
+    /** Counts the other runnable threads by name without its number, e.g. "Worker-Main" for "Worker-Main-12". */
+    static void countRunnable(Map<String, Integer> into) {
+        into.clear();
+        ThreadGroup root = Thread.currentThread().getThreadGroup();
+        while (root.getParent() != null) {
+            root = root.getParent();
+        }
+        int found = root.enumerate(threads, true);
+        if (found == threads.length) {
+            threads = new Thread[threads.length * 2];
+        }
+        for (int i = 0; i < found; i++) {
+            Thread thread = threads[i];
+            threads[i] = null;
+            if (thread != watched && thread != Thread.currentThread() && thread.getState() == Thread.State.RUNNABLE) {
+                into.merge(family(thread.getName()), 1, Integer::sum);
+            }
+        }
+    }
+
+    static String family(String name) {
+        int end = name.length();
+        while (end > 0 && "0123456789-_#/ ".indexOf(name.charAt(end - 1)) >= 0) {
+            end--;
+        }
+        return end == 0 ? name : name.substring(0, end);
+    }
+
+    /** The biggest thread families, e.g. "8 zakoopt-worker, 2 Netty Client IO". */
+    static String busiest(Map<String, Integer> counts) {
+        List<Map.Entry<String, Integer>> order = new ArrayList<>(counts.entrySet());
+        order.sort((a, b) -> b.getValue() != a.getValue().intValue() ? b.getValue() - a.getValue() : a.getKey().compareTo(b.getKey()));
+        StringBuilder text = new StringBuilder();
+        for (Map.Entry<String, Integer> entry : order.subList(0, Math.min(MAX_BUSY, order.size()))) {
+            text.append(text.isEmpty() ? "" : ", ").append(entry.getValue()).append(' ').append(entry.getKey());
+        }
+        return text.toString();
+    }
+
     /**
      * Where the samples were taken, as a pruned call tree per section, biggest section first. Each line names the
-     * deepest call that still holds most of its samples, innermost call on the left; indented lines split the
+     * deepest call that still holds at least 80% of the samples it started with, innermost call on the left; indented lines split the
      * line above them.
      */
     static List<String> describe(List<Sample> samples) {
@@ -149,7 +234,7 @@ final class SpikeSampler {
 
     private static void list(Node from, Node above, String head, int floor, int depth, List<String> lines) {
         Node node = from;
-        for (Node next = node.biggest(); next != null && next.count * 5 >= node.count * 4; next = node.biggest()) {
+        for (Node next = node.biggest(); next != null && next.count * 5 >= from.count * 4; next = node.biggest()) {
             node = next;
         }
         StringBuilder text = new StringBuilder("  ".repeat(depth + 1)).append(node.count).append("x ").append(head);
