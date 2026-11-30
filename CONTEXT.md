@@ -86,4 +86,4 @@ Times are exclusive averages in ms per frame. Each log line ends with `gc=` (GC 
 - OpenGL calls stay on one thread; only the CPU work before them is moved to workers.
 - No parallel entity or particle building and no entity LOD: ZakoOpt already ships them for 1.21.4.
 - The game cannot be run on the Mac used for development: the agent's shell has no desktop session, so `./gradlew runClient` hangs in `glfwInit` (tried 2026-11-30; no Docker or sudo either). It does get as far as "Overdrive loaded, features on: profiler, overlay", so the mod loads in a real Fabric client. All in-game measuring has to happen on the gaming PC.
-- Nothing is committed to Git yet (`git init` only, no remote).
+- Published 2026-11-30: public repo https://github.com/Nomadvorga/overdrive (branch `master`), release `v0.1.0` carries `overdrive-0.1.0.jar`.
