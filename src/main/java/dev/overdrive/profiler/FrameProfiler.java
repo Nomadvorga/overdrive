@@ -1,6 +1,7 @@
 package dev.overdrive.profiler;
 
 import java.util.Arrays;
+import java.util.List;
 
 /**
  * Splits render-thread time into {@link Section}s and publishes a {@link Snapshot}
@@ -10,6 +11,7 @@ public final class FrameProfiler {
     private static final long WINDOW_NANOS = 2_000_000_000L;
     private static final Section[] SECTIONS = Section.values();
     private static final int OTHER = Section.OTHER.ordinal();
+    private static final int FPS_LIMIT = Section.FPS_LIMIT.ordinal();
     private static final int MAX_FRAMES = 1 << 15;
 
     private static Thread renderThread;
@@ -60,11 +62,14 @@ public final class FrameProfiler {
             renderThread = current;
             reset(now, GcClock.pauseMillis());
             ProfileLog.start();
+            SpikeSampler.watch(current);
+            SpikeSampler.frame(now, false);
             return;
         }
         if (!inWorld) {
             reset(now, GcClock.pauseMillis());
             latest = null;
+            SpikeSampler.frame(now, false);
             return;
         }
 
@@ -79,6 +84,11 @@ public final class FrameProfiler {
             tickFrameNanos += frame;
         }
         entities += entitiesThisFrame;
+        long busy = frame - (sectionNanos[FPS_LIMIT] - frameBase[FPS_LIMIT]);
+        if (busy >= SpikeSampler.REPORT_NANOS) {
+            reportSpike(busy);
+        }
+        SpikeSampler.frame(now, true);
         long gcNow = GcClock.pauseMillis();
         if (frame > worstNanos) {
             worstNanos = frame;
@@ -108,6 +118,7 @@ public final class FrameProfiler {
         if (depth < stack.length) {
             stack[depth++] = section.ordinal();
         }
+        SpikeSampler.section(section);
         if (section == Section.TICK) {
             tickedThisFrame = true;
             ticks++;
@@ -131,6 +142,7 @@ public final class FrameProfiler {
         lastMark = now;
         // Also drops inner sections whose end was skipped, e.g. cancelled by another mod.
         depth = at;
+        SpikeSampler.section(SECTIONS[current()]);
     }
 
     public static void entitiesRendered(int count) {
@@ -155,6 +167,19 @@ public final class FrameProfiler {
             slowestEntityNanos = nanos;
             slowestEntityKind = kind;
         }
+    }
+
+    private static void reportSpike(long busyNanos) {
+        List<SpikeSampler.Sample> samples = SpikeSampler.take(SpikeSampler.frameId());
+        if (samples.isEmpty()) {
+            return;
+        }
+        double[] sectionMs = new double[SECTIONS.length];
+        for (int i = 0; i < SECTIONS.length; i++) {
+            sectionMs[i] = (sectionNanos[i] - frameBase[i]) / 1e6;
+        }
+        sectionMs[FPS_LIMIT] = 0;
+        ProfileLog.spike(busyNanos / 1e6, sectionMs, samples);
     }
 
     private static int current() {

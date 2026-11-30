@@ -74,21 +74,27 @@ public record Snapshot(
 
     /** The biggest parts of the longest frame, e.g. "tick 31.2, entities 4.0, gc pause 12". */
     private String worstFrame(int limit) {
-        StringBuilder out = new StringBuilder();
-        int listed = 0;
-        for (Section section : byTime(worstSectionMs)) {
-            double ms = worstSectionMs[section.ordinal()];
-            if (listed == limit || ms < 0.1) {
-                break;
-            }
-            out.append(listed++ == 0 ? "" : ", ").append(String.format(Locale.ROOT, "%s %.1f", section.label, ms));
-        }
+        StringBuilder out = new StringBuilder(sections(worstSectionMs, limit));
         if (worstGcMs > 0) {
             out.append(String.format(Locale.ROOT, ", gc pause %.0f", worstGcMs));
         }
         if (worstEntityMs >= 1) {
             String kind = worstEntity.substring(worstEntity.lastIndexOf('.') + 1);
             out.append(String.format(Locale.ROOT, ", slowest entity %s %.1f", kind, worstEntityMs));
+        }
+        return out.toString();
+    }
+
+    /** The sections of one frame in ms, biggest first, e.g. "tick 31.2, entities 4.0". */
+    static String sections(double[] frameMs, int limit) {
+        StringBuilder out = new StringBuilder();
+        int listed = 0;
+        for (Section section : byTime(frameMs)) {
+            double ms = frameMs[section.ordinal()];
+            if (listed == limit || ms < 0.1) {
+                break;
+            }
+            out.append(listed++ == 0 ? "" : ", ").append(String.format(Locale.ROOT, "%s %.1f", section.label, ms));
         }
         return out.toString();
     }

@@ -7,6 +7,8 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.LocalTime;
 import java.time.format.DateTimeFormatter;
+import java.util.List;
+import java.util.Locale;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.stream.Collectors;
@@ -52,6 +54,8 @@ final class ProfileLog {
                         .sorted()
                         .collect(Collectors.joining(", ")));
                 line("times are average ms per frame, exclusive; one line per 2 s while in a world");
+                line("a 'spike' line follows every frame of 15 ms or more: its sections, then the code it was seen in"
+                        + " (count, section, innermost call first)");
             } catch (IOException | RuntimeException e) {
                 System.err.println("[Overdrive] profile log disabled: " + e);
                 out = null;
@@ -64,6 +68,22 @@ final class ProfileLog {
         WRITER.execute(() -> {
             try {
                 line(time + " " + snapshot.logLine());
+            } catch (IOException e) {
+                out = null;
+            }
+        });
+    }
+
+    /** One long frame: its length without the FPS limiter, its sections, and where the sampler saw it. */
+    static void spike(double ms, double[] sectionMs, List<SpikeSampler.Sample> samples) {
+        String time = LocalTime.now().format(TIME);
+        WRITER.execute(() -> {
+            try {
+                line(String.format(Locale.ROOT, "%s spike %.1fms (%s), %d samples:",
+                        time, ms, Snapshot.sections(sectionMs, Integer.MAX_VALUE), samples.size()));
+                for (String place : SpikeSampler.describe(samples)) {
+                    line(place);
+                }
             } catch (IOException e) {
                 out = null;
             }

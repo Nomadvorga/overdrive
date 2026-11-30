@@ -39,12 +39,21 @@ class FrameProfilerTest {
 
         Path log = FabricLoader.getInstance().getGameDir().resolve("logs").resolve("overdrive-profile.log");
         List<String> lines = List.of();
-        for (int tries = 0; tries < 50 && lines.size() < 4; tries++) {
+        for (int tries = 0; tries < 50 && (lines.isEmpty() || !lines.getLast().contains("fps=")); tries++) {
             Thread.sleep(20);
             lines = Files.readAllLines(log);
         }
         assertTrue(lines.get(0).contains(" gc=["), lines.get(0));
         assertTrue(lines.get(1).startsWith("jvmArgs="), lines.get(1));
         assertTrue(lines.getLast().contains("slowest entity player"), lines.getLast());
+
+        int spike = 0;
+        while (!lines.get(spike).contains(" spike ")) {
+            spike++;
+        }
+        assertTrue(lines.get(spike).matches(".* spike \\d+\\.\\dms \\(entities \\d+\\.\\d\\), \\d+ samples:"), lines.get(spike));
+        assertTrue(lines.get(spike + 1).matches("  \\d+x entities: java\\.lang\\.Thread\\.sleep.*"
+                + " < dev\\.overdrive\\.profiler\\.FrameProfilerTest\\.publishesTheLongestFrameWithItsSlowestEntity.*"),
+                lines.get(spike + 1));
     }
 }
