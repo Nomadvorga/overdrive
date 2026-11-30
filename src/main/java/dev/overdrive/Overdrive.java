@@ -2,6 +2,7 @@ package dev.overdrive;
 
 import dev.overdrive.config.Feature;
 import dev.overdrive.config.OverdriveConfig;
+import dev.overdrive.heap.HeapGrower;
 import dev.overdrive.preload.Preloader;
 import dev.overdrive.profiler.FrameProfiler;
 import net.fabricmc.api.ClientModInitializer;
@@ -23,6 +24,9 @@ public final class Overdrive implements ClientModInitializer {
             }
         }
         LOG.info("Overdrive loaded, features on: {}", on.isEmpty() ? "none" : on);
+        if (config.enabled(Feature.HEAP)) {
+            HeapGrower.start(FrameProfiler::note);
+        }
         if (config.enabled(Feature.PRELOAD)) {
             Preloader.start(FabricLoader.getInstance().getGameDir().resolve("overdrive").resolve("classes.txt"),
                     Overdrive::gameStarted, FrameProfiler::note);

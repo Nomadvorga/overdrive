@@ -17,7 +17,9 @@ public enum Feature {
     /** A burst of packets from the server is spread over several frames instead of stretching one. */
     PACKETS("packets", true),
     /** The text form of a render layer is built once instead of on every request. */
-    STRINGS("strings", true);
+    STRINGS("strings", true),
+    /** The Java heap is brought to most of its full size in the background, instead of growing during play. */
+    HEAP("heap", true);
 
     public final String key;
     public final boolean defaultOn;
