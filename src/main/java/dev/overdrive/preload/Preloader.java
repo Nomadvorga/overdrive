@@ -33,6 +33,8 @@ public final class Preloader {
     private static final int MAX_NAMES = 60_000;
     private static final long READY_POLL_MILLIS = 500;
     private static final long RECORD_MILLIS = 30_000;
+    /** Longest wait for the game's start; a start with a hundred mods takes about a minute. */
+    private static final long START_TIMEOUT_MILLIS = 180_000;
 
     /** @param nanos how long loading took */
     record Result(int loaded, int alreadyLoaded, int failed, long nanos) {
@@ -67,6 +69,7 @@ public final class Preloader {
         Predicate<String> isLoaded = LoadedClasses.of(loader);
         if (isLoaded == null) {
             Overdrive.LOG.warn("preload is off: this Fabric Loader does not tell which classes are loaded");
+            note.accept("preload: off, this Fabric Loader does not tell which classes are loaded");
             return;
         }
         Preloader preloader = new Preloader(file, loader, isLoaded);
@@ -80,15 +83,23 @@ public final class Preloader {
     private void run(BooleanSupplier gameStarted, Consumer<String> note) {
         try {
             stage("waiting for the game to finish loading");
-            while (!gameStarted.getAsBoolean()) {
-                Thread.sleep(READY_POLL_MILLIS);
+            if (!awaitStart(gameStarted, START_TIMEOUT_MILLIS)) {
+                note.accept(String.format(Locale.ROOT, "preload: the game did not report its start within %d s, going"
+                        + " ahead anyway", START_TIMEOUT_MILLIS / 1000));
             }
             stage("listing the classes of the game and the mods");
             long start = System.nanoTime();
-            List<Path> roots = ClassIndex.roots();
-            String[] names = ClassIndex.names(roots);
-            note.accept(String.format(Locale.ROOT, "preload: %d class names found in %d jars and folders in %.1f s",
-                    names.length, roots.size(), (System.nanoTime() - start) / 1e9));
+            String[] names = new String[0];
+            try {
+                List<Path> roots = ClassIndex.roots();
+                names = ClassIndex.names(roots);
+                note.accept(String.format(Locale.ROOT, "preload: %d class names found in %d jars and folders in %.1f s",
+                        names.length, roots.size(), (System.nanoTime() - start) / 1e9));
+            } catch (RuntimeException | LinkageError e) {
+                // Without the list nothing new can be recorded, but what the last session recorded still loads.
+                Overdrive.LOG.warn("preload cannot list the classes", e);
+                note.accept("preload: cannot list the classes, this session records nothing: " + e);
+            }
             stage("loading the classes of the last session");
             Result result = preload(names);
             Overdrive.LOG.info(result.describe());
@@ -107,6 +118,28 @@ public final class Preloader {
             note.accept("preload stopped while " + stage + ": " + e + (trace.length == 0 ? "" : " at " + trace[0]));
             stage(null);
         }
+    }
+
+    /**
+     * Waits until the game says it has started, but never longer than {@code timeoutMillis}: the answer comes from
+     * the game's own fields, read from another thread, and a mod that keeps a loading screen up or a failing read
+     * must not keep preloading waiting for the whole session.
+     *
+     * @return false when the time ran out
+     */
+    static boolean awaitStart(BooleanSupplier gameStarted, long timeoutMillis) throws InterruptedException {
+        long deadline = System.nanoTime() + timeoutMillis * 1_000_000;
+        while (System.nanoTime() < deadline) {
+            try {
+                if (gameStarted.getAsBoolean()) {
+                    return true;
+                }
+            } catch (RuntimeException | LinkageError e) {
+                // asked again at the next poll
+            }
+            Thread.sleep(Math.min(READY_POLL_MILLIS, Math.max(1, timeoutMillis)));
+        }
+        return false;
     }
 
     private static volatile String stage;

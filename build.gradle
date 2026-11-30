@@ -24,6 +24,8 @@ test {
     workingDir = layout.buildDirectory.dir("test-run").get().asFile
     doFirst { workingDir.mkdirs() }
     systemProperty "mixin.debug.export", "true"
+    // The collector the target PC runs; HeapGrowerTest needs its way of growing the heap.
+    jvmArgs "-XX:+UseZGC", "-Xms64m", "-Xmx3g"
     // JUnit loads every class it is shown; PreloaderTest needs these two unloaded.
     exclude "dev/overdrive/preload/unloaded/**"
 }
@@ -43,4 +45,27 @@ tasks.withType(JavaCompile).configureEach {
 java {
     sourceCompatibility = JavaVersion.VERSION_21
     targetCompatibility = JavaVersion.VERSION_21
+}
+
+// prodCheck: starts the game the way a launcher does (released jars, intermediary names, mods as jars) with this mod,
+// the jars in prod-mods/ and a second mod (src/prodcheck) that runs parts of Overdrive, prints "[prodcheck]" lines and
+// ends the game. For checks that the tests, which run on named classes from folders, cannot make.
+sourceSets {
+    prodcheck {
+        compileClasspath += sourceSets.main.output + sourceSets.main.compileClasspath
+    }
+}
+
+def prodCheckJar = tasks.register("prodCheckJar", Jar) {
+    archiveBaseName = "overdrive-prodcheck"
+    destinationDirectory = layout.buildDirectory.dir("prodcheck")
+    from sourceSets.prodcheck.output
+}
+
+tasks.register("prodCheck", net.fabricmc.loom.task.prod.ClientProductionRunTask) {
+    mods.from(tasks.remapJar, prodCheckJar, fileTree("prod-mods") { include "*.jar" })
+    runDir = layout.buildDirectory.dir("prod-run")
+    // The memory settings of the target PC.
+    jvmArgs.addAll("-XX:+UseZGC", "-XX:+AlwaysPreTouch", "-Xms512m", "-Xmx8128m",
+            "-Dmixin.debug.export=true", "-Doverdrive.prodcheck.load=" + (findProperty("prodLoad") ?: ""))
 }

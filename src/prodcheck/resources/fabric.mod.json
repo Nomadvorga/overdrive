@@ -1,0 +1,13 @@
+{
+  "schemaVersion": 1,
+  "id": "overdrive-prodcheck",
+  "version": "1",
+  "name": "Overdrive production check",
+  "environment": "client",
+  "entrypoints": {
+    "client": ["dev.overdrive.preload.ProdCheck"]
+  },
+  "depends": {
+    "overdrive": "*"
+  }
+}

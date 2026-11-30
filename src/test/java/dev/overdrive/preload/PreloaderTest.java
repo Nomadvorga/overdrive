@@ -89,11 +89,12 @@ class PreloaderTest {
 
     /** The thread as the game starts it, against the real class path of this test run. */
     @Test
-    void theBackgroundThreadSaysWhatItDid() throws Exception {
+    void theBackgroundThreadSaysWhatItDid(@TempDir Path dir) throws Exception {
         List<String> notes = new java.util.concurrent.CopyOnWriteArrayList<>();
         boolean[] started = {false};
 
-        Preloader.start(Path.of("preload-test", "classes.txt"), () -> started[0], notes::add);
+        // A fresh folder: a record left by an earlier run would load the classes the other test needs unloaded.
+        Preloader.start(dir.resolve("classes.txt"), () -> started[0], notes::add);
         Thread.sleep(700);
         assertEquals(List.of(), notes);
         assertTrue(Preloader.status().startsWith("preload: waiting for the game to finish loading, for "), Preloader.status());
@@ -109,6 +110,19 @@ class PreloaderTest {
         assertTrue(notes.get(1).matches("preload: \\d+ classes loaded ahead of use in \\d+\\.\\d s \\(\\d+ were loaded already,"
                 + " \\d+ could not be loaded\\)"), notes.get(1));
         assertNull(Preloader.status());
+    }
+
+    @Test
+    void doesNotWaitForeverForTheGameToStart() throws Exception {
+        assertTrue(Preloader.awaitStart(() -> true, 10_000));
+
+        long start = System.nanoTime();
+        assertFalse(Preloader.awaitStart(() -> false, 300), "a game that never reports its start");
+        assertFalse(Preloader.awaitStart(() -> {
+            throw new IllegalStateException("the game's fields cannot be read");
+        }, 300), "a start check that fails");
+        long millis = (System.nanoTime() - start) / 1_000_000;
+        assertTrue(millis >= 600 && millis < 5_000, "waited " + millis + " ms");
     }
 
     @Test
