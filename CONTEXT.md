@@ -4,21 +4,21 @@ Last updated: 2026-11-30
 
 ## What this is
 
-Overdrive is a client-side performance mod for Minecraft 1.21.4 on Fabric (OpenGL). Current version: 0.3.1. The working copy is `/Users/toby/work/coolthings-try` (a clone of the GitHub repo; earlier copies `coolthings-base` and `coolthings-core` are behind).
+Overdrive is a client-side performance mod for Minecraft 1.21.4 on Fabric (OpenGL). Current version: 0.3.1. The working copy is `/Users/toby/work/coolthings-edit` (a clone of the GitHub repo; earlier copies `coolthings-base`, `coolthings-core` and `coolthings-try` are behind).
 
 Goal: no lag spikes and steady frame times, without visible quality loss and without breaking other mods. The owner also asked for "+50% FPS in any case"; that is not promised and, as the logs show, not the problem: the game already runs at 250 to 1900 FPS, and what is felt are single long frames.
 
-How it got here: the first plan was to move entity, particle and tick work from the single render thread onto idle CPU threads. ZakoOpt, which is installed on the target PC, turned out to do that already. So Overdrive became a measuring tool first (profiler, then spike sampler) and fixes only what the measurements name. The measurements removed the biggest spike source with a setting (ZGC), then named the next one: stalls of 15 to 35 ms in the entity pass, caused by ZakoOpt's busy-waiting helper threads. Since 0.3.1 Overdrive patches that (feature `helpers`); whether it works on the target PC is the open question.
+How it got here: the first plan was to move entity, particle and tick work from the single render thread onto idle CPU threads. ZakoOpt, which is installed on the target PC, turned out to do that already. So Overdrive became a measuring tool first (profiler, then spike sampler) and fixes only what the measurements name. The measurements removed the biggest spike source with a setting (ZGC), then named the next one: stalls of 15 to 35 ms in the entity pass, caused by ZakoOpt's busy-waiting helper threads. Since 0.3.1 Overdrive patches that (feature `helpers`), and the 0.3.1 log from the target PC shows those stalls gone (see "Sixth log").
 
 ## Where things stand (read this first)
 
 1. Done: profiler and spike sampler; optimizations `noyield` (0.3.0) and `helpers` (0.3.1), see "Optimizations". `priority` (0.3.0) was removed again: vanilla already gives the render thread priority 10.
 2. Done on the target PC: ZGC is on, GC pauses are gone.
-3. The main repeating hitch is understood (see "Fifth log"): while ZakoOpt's 8 to 10 helper threads busy-wait during the entity pass, the render thread stalls for up to two Windows time slices (about 30 ms). `helpers` in 0.3.1 is the fix; it passes its tests against a stand-in for ZakoOpt's class but has not run against the real ZakoOpt or on the target PC.
-4. The owner wants optimizations, not measuring rounds, and "+50% FPS everywhere". Told him twice that this is not attainable everywhere on his mod set; removing the stalls is where +50% and more is possible (stall frames were up to 18% of the time in entity scenes).
-   Waiting on the owner: a 0.3.1 log. Look for the `helpers:` line (patch in use), whether entity spikes and `stalled` lines with `zakoopt-worker` are gone, and the first `profile` block (the 0.3.0 paste ended one second before it). He pastes logs into chat and they get cut at roughly 60 to 80 KB.
-   Next: if stalls remain, switch ZakoOpt's `parallel_models` off from Overdrive or ask him to; then the biggest items of the `profile` block; then one-off hitches (world entry: Sodium `RenderSectionManager.<init>` under `WorldRenderer.reload`, skinlayers3d hand mesh, Exordium buffers; chat restore; ZakoOpt `ImmediateRing` `glMapBufferRange` 50 ms).
-5. Can be done any time without a log: the exact FPS limiter (step 7), useful once the owner caps FPS.
+3. The main repeating hitch is understood (see "Fifth log"): while ZakoOpt's 8 to 10 helper threads busy-wait during the entity pass, the render thread stalls for up to two Windows time slices (about 30 ms). `helpers` in 0.3.1 is the fix, and it works on the target PC (see "Sixth log"): the patch is in use against the real ZakoOpt 1.1.6, no `stalled` line names `zakoopt-worker` any more, and steady play has no frame above 8 ms.
+4. The owner wants optimizations, not measuring rounds, and "+50% FPS everywhere". Told him several times that this is not attainable everywhere on his mod set. The sixth log shows why: a steady frame takes about 1 ms and no single part of it is above 13%.
+5. What is left are moments, not steady cost (see "Sixth log"): the first 10 s after joining a world, the first use of something (class loading on the render thread, 20 to 70 ms once each per game start), rebuilding the world renderer after a settings change, opening menus.
+   Next, proposed to the owner and not started: `preload`, loading on a background thread at startup the classes that the previous session loaded during play, so first-use hitches do not land on the render thread. Also advised: Sodium "Chunk Update Threads" 4 (8 builder threads run now), and an FPS cap.
+6. Can be done any time without a log: the exact FPS limiter (step 7), useful once the owner caps FPS.
 
 ## Target PC and its settings
 
@@ -116,7 +116,7 @@ Notes for step 7 (exact FPS limiter): vanilla `RenderSystem.limitDisplayFPS` sto
 | `helpers` | 0.3.1 | `mixin/helpers/ZakoOptStreamMixin` (`@Pseudo`, target `zako.opt.particle.Workers$Stream`) replaces the `Thread.onSpinWait()` in ZakoOpt's helper loop `work()` with `compat/HelperIdle.idle()`: spin for 20 us without work, then `Thread.yield()` until 200 us, then 0.5 ms naps; the idle clock restarts when the helper enters `work()` or takes an item | Fifth log: the stalls. Idle helpers that sleep leave free cores, so a thread that holds a lock the render thread needs can finish at once. ZakoOpt's parallelism stays: while items keep coming a helper never gets past the spin phase. |
 | `noyield` | 0.3.0 | `mixin/noyield/MinecraftClientYieldMixin` redirects the `Thread.yield()` call in `MinecraftClient.render` to nothing | Vanilla offers its core to any waiting thread after every frame; `Thread.yield` showed up in the "other" samples of several spikes. |
 
-`noyield` showed no visible effect in the 0.3.0 log (stalls unchanged); it stays because it is free. `helpers` is not measured yet.
+`noyield` showed no visible effect in the 0.3.0 log (stalls unchanged); it stays because it is free. `helpers` is confirmed by the 0.3.1 log ("Sixth log").
 
 Removed: `priority` (0.3.0 only) set the render thread to `Thread.MAX_PRIORITY`. Vanilla `MinecraftClient.run` already does that when the CPU has more than 4 threads, so it changed nothing on the target PC.
 
@@ -131,6 +131,20 @@ Dead end, do not try: raising the priority of ZakoOpt's helpers. They busy-wait,
 - Mechanism that fits all of this: the render thread (priority 10 in vanilla) needs a lock (jemalloc arena, a JVM-internal one) that an ordinary thread holds, e.g. a chunk builder. That thread was taken off its core and cannot get one back, because ZakoOpt's helpers busy-wait on every core for the render thread to feed them. Nothing moves until Windows ends a helper's time slice. Windows without 24 queued models (helpers not started) have no such stalls even while chunks load.
 - Fix shipped in 0.3.1: `helpers` (idle helpers leave their core).
 - Other items: world entry 364 ms, of it `WorldRenderer.reload` -> Sodium `RenderSectionManager.<init>` 74 of 176 samples, and 114 of 176 inside the packet that starts the world; the next frame 166 ms (ZakoOpt `AmbientBiomes.biome` 19 of 27 tick samples, chunk packets, and restoring the chat log, `ChatLog.restore` -> `ChatHud.addVisibleMessage`, 10 samples); ZakoOpt `ImmediateRing.allocate` -> `glMapBufferRange` 53 ms again; first chat open 55 ms; starlight (`ScalableLux`) light updates in "other" after chunk packets.
+
+## Sixth log (2026-11-30, 0.3.1, 18:26:40 to 18:28:10, cut inside the third `profile` block)
+
+- `helpers` works. The `helpers:` line is there (the patch runs against the real ZakoOpt 1.1.6). Five `stalled` lines in 90 s, all in the first 8 s after joining, none names `zakoopt-worker`; the fifth log had about 100 stalled entity frames in 30 s. From 18:27:38 to 18:28:08, with 12 to 56 entities, no frame is above 8 ms at 800 to 1100 FPS.
+- The stalls that remain (9, 15 and 19 ms, 18:26:47 to 18:26:48) have `8 Chunk Render Task Executor` runnable, plus Worker-Main, scalablelux and Netty threads: more runnable threads than the 12 CPU threads while chunks build after a join. Advice given, effect not measured: Sodium "Chunk Update Threads" 4, so that the builders do not fill every CPU thread.
+- `profile` blocks (the first ones to arrive), shares of render-thread time in steady play: "other" 27 to 31%, nearly all inside `WorldRenderer.render`: the main pass lambda `method_62214` 9 to 13% outside the measured sections (the `Immediate.draw(layer)` calls, which under Iris go through `FullyBufferedMultiBufferSource` / `BufferSegmentRenderer.drawInner` and so miss the `bufferDraw` hook on `RenderLayer.draw`; block outline; framebuffer clears), the sky pass lambda `method_62215` 6 to 7%, `getEntitiesToRender` 4 to 5% (`EntityRenderer.shouldRender`). Then swap 9 to 15% (of it ZakoOpt `ImmediateRing.endFrame` 3 to 4%), Nvidium terrain draw 7 to 9%, HUD 6 to 8%, entities 4 to 6%, terrainSetup 4 to 6%. Nothing dominates, and the frame is about 1 ms, so there is no large steady win left to take.
+- Hitches left, by kind:
+  - Joining: 334 ms (Sodium `RenderSectionManager.<init>` 71 of 163 samples, Exordium buffer setup, hand), then 122 ms (chunk packets, ChatPatches `ChatLog.restore`, ZakoOpt `AmbientBiomes.biome`), then 15 to 47 ms frames from chunk data packets and starlight light updates on the render thread.
+  - First use, class loading on the render thread, once per game start each: skinlayers3d hand mesh 68 ms, `VillagerClothingFeatureRenderer` 36 ms, Nvidium `IntOpenHashSet` iterator 34 ms, first chat screen 52 ms, pause menu 30 ms, block outline and uniforms 25 ms, falling block and lithium collections 27 ms.
+  - ZakoOpt `ImmediateRing.allocate` -> `glMapBufferRange` 63 ms, once, three seconds after joining (same as in logs four and five).
+  - `glfwSwapBuffers` 59 and 25 ms, once each; inside the driver, cause unknown.
+  - `SoundEngine.isDeviceUnavailable` (`alcGetInteger`) 35 ms in one tick.
+  - World renderer rebuilds (`WorldRenderer.reload` -> Sodium `initRenderer`, Nvidium pipeline delete and create), 35 to 130 ms each: at 18:27:21 and 18:27:35 from the Sodium options screen, and five in a row at 18:28:08 to 18:28:10 from input events with no screen open (F3+A, or a key that changes a video setting; asked the owner).
+  - Menus: Mod Menu list 35 and 52 ms, Sodium options screen 78 ms.
 
 ## What ZakoOpt already covers (read 2026-11-30, commit 19c861f)
 
