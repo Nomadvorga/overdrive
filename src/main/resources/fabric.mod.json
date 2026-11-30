@@ -1,0 +1,18 @@
+{
+  "schemaVersion": 1,
+  "id": "overdrive",
+  "version": "${version}",
+  "name": "Overdrive",
+  "description": "Client performance mod: moves render-thread work onto idle CPU cores. Every feature can be switched off.",
+  "license": "MIT",
+  "environment": "client",
+  "entrypoints": {
+    "client": ["dev.overdrive.Overdrive"]
+  },
+  "mixins": ["overdrive.mixins.json"],
+  "depends": {
+    "fabricloader": ">=0.16.0",
+    "minecraft": "1.21.4",
+    "java": ">=21"
+  }
+}

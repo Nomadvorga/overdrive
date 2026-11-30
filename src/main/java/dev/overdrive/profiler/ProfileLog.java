@@ -1,0 +1,72 @@
+package dev.overdrive.profiler;
+
+import java.io.BufferedWriter;
+import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.time.LocalTime;
+import java.time.format.DateTimeFormatter;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.stream.Collectors;
+import net.fabricmc.loader.api.FabricLoader;
+import net.fabricmc.loader.api.ModContainer;
+
+/** Writes {@code logs/overdrive-profile.log} off the render thread; the file starts fresh every launch. */
+final class ProfileLog {
+    private static final DateTimeFormatter TIME = DateTimeFormatter.ofPattern("HH:mm:ss");
+    private static final ExecutorService WRITER = Executors.newSingleThreadExecutor(runnable -> {
+        Thread thread = new Thread(runnable, "Overdrive profile log");
+        thread.setDaemon(true);
+        return thread;
+    });
+
+    private static BufferedWriter out;
+
+    private ProfileLog() {
+    }
+
+    static void start() {
+        WRITER.execute(() -> {
+            try {
+                Path file = FabricLoader.getInstance().getGameDir().resolve("logs").resolve("overdrive-profile.log");
+                Files.createDirectories(file.getParent());
+                out = Files.newBufferedWriter(file);
+                Runtime runtime = Runtime.getRuntime();
+                line("java=" + System.getProperty("java.version")
+                        + " cpuThreads=" + runtime.availableProcessors()
+                        + " maxHeapMb=" + runtime.maxMemory() / (1024 * 1024)
+                        + " os=" + System.getProperty("os.name"));
+                line("mods=" + FabricLoader.getInstance().getAllMods().stream()
+                        .map(ModContainer::getMetadata)
+                        .filter(mod -> !mod.getId().startsWith("fabric-") && !mod.getType().equals("builtin"))
+                        .map(mod -> mod.getId() + " " + mod.getVersion().getFriendlyString())
+                        .sorted()
+                        .collect(Collectors.joining(", ")));
+                line("times are average ms per frame, exclusive; one line per 2 s while in a world");
+            } catch (IOException | RuntimeException e) {
+                System.err.println("[Overdrive] profile log disabled: " + e);
+                out = null;
+            }
+        });
+    }
+
+    static void write(Snapshot snapshot) {
+        String time = LocalTime.now().format(TIME);
+        WRITER.execute(() -> {
+            try {
+                line(time + " " + snapshot.logLine());
+            } catch (IOException e) {
+                out = null;
+            }
+        });
+    }
+
+    private static void line(String text) throws IOException {
+        if (out != null) {
+            out.write(text);
+            out.newLine();
+            out.flush();
+        }
+    }
+}
