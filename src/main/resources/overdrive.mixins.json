@@ -6,6 +6,7 @@
   "plugin": "dev.overdrive.mixin.OverdriveMixinPlugin",
   "client": [
     "brains.LivingEntityBrainMixin",
+    "builders.SodiumChunkBuilderMixin",
     "helpers.ZakoOptStreamMixin",
     "noyield.MinecraftClientYieldMixin",
     "overlay.InGameHudOverlayMixin",
@@ -19,6 +20,7 @@
     "profiler.RenderSystemMixin",
     "profiler.WindowMixin",
     "profiler.WorldRendererMixin",
+    "ring.ZakoOptRingMixin",
     "strings.MultiPhaseStringMixin"
   ],
   "injectors": {

@@ -26,16 +26,16 @@ class HeapGrowerTest {
 
         @Override
         public long committed() {
-            // each look stands for one more megabyte held by the filler
+            // each look stands for one more array of 8 MB held by the filler
             checks++;
-            long used = gameUses + (checks - 1) * MB;
+            long used = gameUses + (checks - 1) * 8 * MB;
             committed = Math.max(committed, used);
             return committed;
         }
 
         @Override
         public long used() {
-            return gameUses + checks * MB;
+            return gameUses + checks * 8 * MB;
         }
 
         @Override
@@ -64,7 +64,7 @@ class HeapGrowerTest {
         memory.committed = 8 * MB;
         memory.gameUses = 4 * MB;
         memory.freeRam = 2000 * MB;
-        memory.ramPerCheck = 100 * MB;
+        memory.ramPerCheck = 300 * MB;
         HeapGrower.Plan plan = new HeapGrower.Plan(48 * MB, 16 * MB, 1536 * MB);
 
         HeapGrower.Result result = HeapGrower.grow(memory, plan, 0);
@@ -75,26 +75,27 @@ class HeapGrowerTest {
                 + " is low on free memory"), result.describe(false));
     }
 
-    /** The real thing, on the real collector: the test JVM starts with a 64 MB heap that may grow to 3 GB. */
+    /** The real thing, on the real collector: the test JVM starts with a small heap that may grow to 4 GB. */
     @Test
-    void growsTheRealHeapAndLeavesTheReserveFree() throws Exception {
+    void growsTheRealHeapAndKeepsItAfterACollection() throws Exception {
         assertTrue(HeapGrower.zgc(), "the tests must run on ZGC, see build.gradle");
         HeapGrower.Memory jvm = HeapGrower.JVM;
-        HeapGrower.Plan plan = HeapGrower.Plan.of(jvm.max());
-        assertNotNull(plan);
         long before = jvm.committed();
-        assertTrue(before < plan.target() - 512 * MB, "the heap is already at " + before / MB + " MB");
+        long usedBefore = jvm.used();
+        // One more gigabyte than the tests before this one have made the heap, whatever that is.
+        HeapGrower.Plan plan = new HeapGrower.Plan(before + 1024 * MB, 1024 * MB, 0);
+        assertTrue(plan.target() <= jvm.max() - plan.reserve(), "the heap is already at " + before / MB + " MB");
 
         HeapGrower.Result result = HeapGrower.grow(jvm, plan, 0);
 
         assertEquals(HeapGrower.End.REACHED, result.end());
         assertTrue(jvm.committed() >= plan.target(), "only " + jvm.committed() / MB + " MB");
-        assertTrue(jvm.committed() <= jvm.max() - plan.reserve() + 64 * MB,
+        assertTrue(jvm.committed() <= plan.target() + 64 * MB,
                 "went " + (jvm.committed() - plan.target()) / MB + " MB past the target, into the reserve");
 
         // What the filler held is garbage now: after a collection the heap is free again and still as large.
         System.gc();
-        assertTrue(jvm.used() < before + 512 * MB, jvm.used() / MB + " MB still in use");
+        assertTrue(jvm.used() < usedBefore + 512 * MB, jvm.used() / MB + " MB still in use");
         assertTrue(jvm.committed() >= plan.target(), "the JVM gave the memory back at once");
     }
 

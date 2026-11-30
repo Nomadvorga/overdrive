@@ -1,5 +1,6 @@
 package dev.overdrive;
 
+import dev.overdrive.compat.RingSizes;
 import dev.overdrive.config.Feature;
 import dev.overdrive.config.OverdriveConfig;
 import dev.overdrive.heap.HeapGrower;
@@ -24,6 +25,10 @@ public final class Overdrive implements ClientModInitializer {
             }
         }
         LOG.info("Overdrive loaded, features on: {}", on.isEmpty() ? "none" : on);
+        if (config.enabled(Feature.RING)) {
+            RingSizes.start(FabricLoader.getInstance().getGameDir().resolve("overdrive").resolve("ring-sizes.properties"),
+                    FrameProfiler::note);
+        }
         if (config.enabled(Feature.HEAP)) {
             HeapGrower.start(FrameProfiler::note);
         }

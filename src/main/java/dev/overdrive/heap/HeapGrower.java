@@ -19,8 +19,11 @@ import java.util.function.Consumer;
  */
 public final class HeapGrower {
     private static final long MB = 1L << 20;
-    /** Big enough that ZGC keeps the freed memory in pieces it can hand out for any object size. */
-    private static final int CHUNK_BYTES = (int) MB;
+    /**
+     * Above ZGC's limit for a "large" object (4 MB): each array gets memory of its own, which the collector never
+     * copies while the filler holds it and takes back whole afterwards, to hand out again for objects of any size.
+     */
+    private static final int CHUNK_BYTES = (int) (8 * MB);
     private static final long CHECK_MILLIS = 60_000;
     /**
      * Fill rate when growing again during play. While the filler runs, the game's own allocations fetch new memory
@@ -68,7 +71,9 @@ public final class HeapGrower {
         @Override
         public long freeRam() {
             try {
-                return os == null ? -1 : os.getFreeMemorySize();
+                // The second figure is what Windows still lets programs reserve (memory plus page file). If the
+                // JVM asks for more than that, ZGC lowers its largest heap for the rest of the session.
+                return os == null ? -1 : Math.min(os.getFreeMemorySize(), os.getFreeSwapSpaceSize());
             } catch (RuntimeException | LinkageError e) {
                 return -1;
             }
@@ -127,10 +132,26 @@ public final class HeapGrower {
             Overdrive.LOG.info("heap: nothing to do, the largest heap is below 3 GB");
             return;
         }
+        long ram = totalRam();
+        if (ram > 0 && plan.target() > ram / 4 * 3) {
+            // A heap limit near or above the machine's memory: filling it would push other programs to disk.
+            Overdrive.LOG.info("heap: nothing to do, the largest heap is too close to the computer's memory");
+            return;
+        }
         // Normal priority: a thread that loses its core inside the JVM's memory code can hold up the render thread.
         Thread thread = new Thread(() -> run(plan, note), "Overdrive heap");
         thread.setDaemon(true);
         thread.start();
+    }
+
+    /** Physical memory of the machine, or -1 when unknown. */
+    private static long totalRam() {
+        try {
+            return ManagementFactory.getOperatingSystemMXBean() instanceof com.sun.management.OperatingSystemMXBean os
+                    ? os.getTotalMemorySize() : -1;
+        } catch (RuntimeException | LinkageError e) {
+            return -1;
+        }
     }
 
     static boolean zgc() {

@@ -25,7 +25,7 @@ test {
     doFirst { workingDir.mkdirs() }
     systemProperty "mixin.debug.export", "true"
     // The collector the target PC runs; HeapGrowerTest needs its way of growing the heap.
-    jvmArgs "-XX:+UseZGC", "-Xms64m", "-Xmx3g"
+    jvmArgs "-XX:+UseZGC", "-Xms64m", "-Xmx4g"
     // JUnit loads every class it is shown; PreloaderTest needs these two unloaded.
     exclude "dev/overdrive/preload/unloaded/**"
 }
@@ -56,6 +56,13 @@ sourceSets {
     }
 }
 
+// Classes Overdrive patches, under the names they have in a released game: ZakoOpt's and Sodium's, then MinecraftClient,
+// WorldRenderer, RenderLayer.MultiPhase, ChunkBatchSizeCalculator and LivingEntity. -PprodLoad=a.B,c.D replaces the list.
+def prodCheckClasses = ['zako.opt.gl.ImmediateRing', 'zako.opt.particle.Workers$Stream',
+        'net.caffeinemc.mods.sodium.client.render.chunk.compile.executor.ChunkBuilder', 'net.minecraft.class_310',
+        'net.minecraft.class_761', 'net.minecraft.class_1921$class_4687', 'net.minecraft.class_8673',
+        'net.minecraft.class_1309'].join(',')
+
 def prodCheckJar = tasks.register("prodCheckJar", Jar) {
     archiveBaseName = "overdrive-prodcheck"
     destinationDirectory = layout.buildDirectory.dir("prodcheck")
@@ -67,5 +74,5 @@ tasks.register("prodCheck", net.fabricmc.loom.task.prod.ClientProductionRunTask)
     runDir = layout.buildDirectory.dir("prod-run")
     // The memory settings of the target PC.
     jvmArgs.addAll("-XX:+UseZGC", "-XX:+AlwaysPreTouch", "-Xms512m", "-Xmx8128m",
-            "-Dmixin.debug.export=true", "-Doverdrive.prodcheck.load=" + (findProperty("prodLoad") ?: ""))
+            "-Dmixin.debug.export=true", "-Doverdrive.prodcheck.load=" + (findProperty("prodLoad") ?: prodCheckClasses))
 }

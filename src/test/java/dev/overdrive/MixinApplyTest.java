@@ -44,6 +44,8 @@ class MixinApplyTest {
         "net.minecraft.client.render.RenderLayer$MultiPhase | toString>cachedString",
         "zako.opt.particle.Workers$Stream | work>helperStarts work>helperWorks work>helperIdles",
         "net.minecraft.entity.LivingEntity | <init>>clientBrain",
+        "zako.opt.gl.ImmediateRing | ring>ringSize allocate>ringAllocBegin allocate>ringAllocEnd",
+        "net.caffeinemc.mods.sodium.client.render.chunk.compile.executor.ChunkBuilder | <init>>builderPriority",
     })
     void hooksAreCalledFromTheirTargets(String target, String expected) throws Exception {
         Class.forName(target, false, getClass().getClassLoader());

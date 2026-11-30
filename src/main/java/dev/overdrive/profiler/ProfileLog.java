@@ -1,7 +1,9 @@
 package dev.overdrive.profiler;
 
 import dev.overdrive.brains.ClientBrains;
+import dev.overdrive.compat.BuilderPriority;
 import dev.overdrive.compat.HelperIdle;
+import dev.overdrive.compat.RingSizes;
 import dev.overdrive.preload.Preloader;
 import dev.overdrive.smooth.PacketBudget;
 import java.io.BufferedWriter;
@@ -38,6 +40,8 @@ final class ProfileLog {
     private static final Summary summary = new Summary();
     private static boolean helpersNoted;
     private static boolean brainsNoted;
+    private static boolean buildersNoted;
+    private static boolean ringNoted;
     /** False until the header is written; notes that come earlier wait in {@link #early}. */
     private static boolean open;
     private static final List<String> early = new ArrayList<>();
@@ -167,6 +171,19 @@ final class ProfileLog {
                 if (!helpersNoted && HelperIdle.used()) {
                     helpersNoted = true;
                     String note = time + " helpers: ZakoOpt's helper threads are patched, they leave their core when idle";
+                    line(note);
+                    summaryLine(note);
+                }
+                if (!buildersNoted && BuilderPriority.used()) {
+                    buildersNoted = true;
+                    String note = time + " builders: Sodium's chunk threads are patched, they run at normal priority";
+                    line(note);
+                    summaryLine(note);
+                }
+                if (!ringNoted && RingSizes.used()) {
+                    ringNoted = true;
+                    String note = time + " ring: ZakoOpt's draw buffers are patched, they start at the size they reached"
+                            + " last time";
                     line(note);
                     summaryLine(note);
                 }

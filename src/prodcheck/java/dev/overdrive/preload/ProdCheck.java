@@ -202,10 +202,13 @@ public final class ProdCheck implements ClientModInitializer {
                 continue;
             }
             try {
-                Class.forName(name.trim(), false, ProdCheck.class.getClassLoader());
-                say("loaded " + name.trim());
+                // Initialized, not only loaded: the JVM checks a class's code for soundness when it is first used,
+                // and a patch that produced unsound code would crash the game there.
+                Class.forName(name.trim(), true, ProdCheck.class.getClassLoader());
+                say("loaded and verified " + name.trim());
             } catch (Throwable e) {
                 say("could NOT load " + name.trim() + ": " + e);
+                throw new IllegalStateException("a patched class does not load", e);
             }
         }
     }

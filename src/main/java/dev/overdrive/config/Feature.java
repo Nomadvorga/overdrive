@@ -21,7 +21,11 @@ public enum Feature {
     /** The Java heap is brought to most of its full size in the background, instead of growing during play. */
     HEAP("heap", true),
     /** Entities in the client's world get their brain without the AI tasks only a server runs. */
-    BRAINS("brains", true);
+    BRAINS("brains", true),
+    /** ZakoOpt's draw buffers start at the size they reached last time instead of growing during play. */
+    RING("ring", true),
+    /** Sodium's chunk building threads run at normal priority, so one that holds a lock is not left waiting. */
+    BUILDERS("builders", true);
 
     public final String key;
     public final boolean defaultOn;
