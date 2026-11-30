@@ -2,7 +2,11 @@ package dev.overdrive;
 
 import dev.overdrive.config.Feature;
 import dev.overdrive.config.OverdriveConfig;
+import dev.overdrive.preload.Preloader;
+import dev.overdrive.profiler.FrameProfiler;
 import net.fabricmc.api.ClientModInitializer;
+import net.fabricmc.loader.api.FabricLoader;
+import net.minecraft.client.MinecraftClient;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -19,5 +23,15 @@ public final class Overdrive implements ClientModInitializer {
             }
         }
         LOG.info("Overdrive loaded, features on: {}", on.isEmpty() ? "none" : on);
+        if (config.enabled(Feature.PRELOAD)) {
+            Preloader.start(FabricLoader.getInstance().getGameDir().resolve("overdrive").resolve("classes.txt"),
+                    Overdrive::gameStarted, FrameProfiler::note);
+        }
+    }
+
+    /** True once the loading screen is gone and a screen or a world is shown. Read from the preload thread. */
+    private static boolean gameStarted() {
+        MinecraftClient client = MinecraftClient.getInstance();
+        return client != null && client.getOverlay() == null && (client.currentScreen != null || client.world != null);
     }
 }

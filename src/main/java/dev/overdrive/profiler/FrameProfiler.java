@@ -51,6 +51,11 @@ public final class FrameProfiler {
     private FrameProfiler() {
     }
 
+    /** Adds a line to the profile log, from any thread. */
+    public static void note(String text) {
+        ProfileLog.note(text);
+    }
+
     public static Snapshot latest() {
         return latest;
     }
@@ -242,7 +247,7 @@ public final class FrameProfiler {
                 worstEntityKind == null ? "" : worstEntityKind.toString(),
                 worstEntityNanos / 1e6);
         latest = snapshot;
-        ProfileLog.write(snapshot);
+        ProfileLog.write(snapshot, total / 1e9);
         if (++windowsSinceProfile == PROFILE_WINDOWS) {
             windowsSinceProfile = 0;
             ProfileLog.profile(SpikeSampler.takeSteady(), PROFILE_WINDOWS * WINDOW_NANOS / 1_000_000_000L);

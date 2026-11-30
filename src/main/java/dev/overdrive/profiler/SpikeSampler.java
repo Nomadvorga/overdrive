@@ -234,10 +234,12 @@ final class SpikeSampler {
     /** Call stacks gathered into one tree per section, so thousands of samples take no more room than a few. */
     static final class Profile {
         private final Map<Section, Node> roots = new EnumMap<>(Section.class);
+        private final Map<String, Integer> hot = new HashMap<>();
         private int count;
 
         void add(Section section, StackTraceElement[] stack) {
             count++;
+            hot.merge(hotKey(section, stack), 1, Integer::sum);
             Node node = roots.computeIfAbsent(section, key -> new Node(null, null));
             node.count++;
             for (int i = stack.length - 1; i >= 0; i--) {
@@ -263,6 +265,23 @@ final class SpikeSampler {
         /** For many frames: shares of all samples, parts from 2.5%, every section gets lines in proportion to its share. */
         List<String> shares(int maxLines) {
             return lines(true, maxLines, MAX_DEPTH + 1, MAX_PARTS + 1);
+        }
+
+        /**
+         * The methods the samples were taken in, most samples first, from 1% of all samples: a flat list, which
+         * names small costs spread over many callers that the tree above cuts off.
+         */
+        List<String> hottest(int maxLines) {
+            List<Map.Entry<String, Integer>> order = new ArrayList<>(hot.entrySet());
+            order.sort((a, b) -> b.getValue() != a.getValue().intValue() ? b.getValue() - a.getValue() : a.getKey().compareTo(b.getKey()));
+            List<String> lines = new ArrayList<>();
+            for (Map.Entry<String, Integer> entry : order) {
+                if (lines.size() == maxLines || entry.getValue() * 100 < count) {
+                    break;
+                }
+                lines.add("    " + Math.round(entry.getValue() * 100.0 / count) + "% " + entry.getKey());
+            }
+            return lines;
         }
 
         private List<String> lines(boolean shares, int maxLines, int maxDepth, int maxParts) {
@@ -339,6 +358,44 @@ final class SpikeSampler {
                 }
             }
         }
+    }
+
+    /**
+     * "section: innermost call < the game or mod code that made it". Class loading and lambda linking count as the
+     * innermost call, and the bare native-call stubs of LWJGL are skipped: the GL function above them says more.
+     */
+    static String hotKey(Section section, StackTraceElement[] stack) {
+        int inner = 0;
+        String innerName = null;
+        for (int i = stack.length - 1; i >= 0; i--) {
+            String machinery = machinery(stack[i]);
+            if (machinery != null) {
+                inner = i;
+                innerName = machinery;
+                break;
+            }
+        }
+        if (innerName == null) {
+            while (inner < stack.length - 1 && stack[inner].getClassName().equals("org.lwjgl.system.JNI")) {
+                inner++;
+            }
+            innerName = stack.length == 0 ? "?" : simple(frame(stack[inner]));
+        }
+        StringBuilder key = new StringBuilder(section.label).append(": ").append(innerName);
+        if (stack.length > 0 && (innerName.startsWith("[") || library(frame(stack[inner])))) {
+            for (int i = inner + 1; i < stack.length; i++) {
+                String frame = frame(stack[i]);
+                if (!library(frame) && machinery(stack[i]) == null && !frame.contains("mixinextras$")) {
+                    key.append(" < ").append(simple(frame));
+                    break;
+                }
+            }
+        }
+        return key.toString();
+    }
+
+    private static String frame(StackTraceElement call) {
+        return call.getClassName() + "." + call.getMethodName();
     }
 
     private static String machinery(StackTraceElement call) {

@@ -24,6 +24,8 @@ test {
     workingDir = layout.buildDirectory.dir("test-run").get().asFile
     doFirst { workingDir.mkdirs() }
     systemProperty "mixin.debug.export", "true"
+    // JUnit loads every class it is shown; PreloaderTest needs these two unloaded.
+    exclude "dev/overdrive/preload/unloaded/**"
 }
 
 processResources {

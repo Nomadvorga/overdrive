@@ -4,7 +4,7 @@ Last updated: 2026-11-30
 
 ## What this is
 
-Overdrive is a client-side performance mod for Minecraft 1.21.4 on Fabric (OpenGL). Current version: 0.3.1. The working copy is `/Users/toby/work/coolthings-edit` (a clone of the GitHub repo; earlier copies `coolthings-base`, `coolthings-core` and `coolthings-try` are behind).
+Overdrive is a client-side performance mod for Minecraft 1.21.4 on Fabric (OpenGL). Current version: 0.4.0. The working copy is `/Users/toby/work/coolthings-edit` (a clone of the GitHub repo; earlier copies `coolthings-base`, `coolthings-core` and `coolthings-try` are behind).
 
 Goal: no lag spikes and steady frame times, without visible quality loss and without breaking other mods. The owner also asked for "+50% FPS in any case"; that is not promised and, as the logs show, not the problem: the game already runs at 250 to 1900 FPS, and what is felt are single long frames.
 
@@ -12,17 +12,19 @@ How it got here: the first plan was to move entity, particle and tick work from 
 
 ## Where things stand (read this first)
 
-1. Done: profiler and spike sampler; optimizations `noyield` (0.3.0) and `helpers` (0.3.1), see "Optimizations". `priority` (0.3.0) was removed again: vanilla already gives the render thread priority 10.
+1. Done: profiler and spike sampler; optimizations `noyield` (0.3.0), `helpers` (0.3.1), `preload` and `packets` (0.4.0), see "Optimizations". `priority` (0.3.0) was removed again: vanilla already gives the render thread priority 10.
 2. Done on the target PC: ZGC is on, GC pauses are gone.
 3. The main repeating hitch is understood (see "Fifth log"): while ZakoOpt's 8 to 10 helper threads busy-wait during the entity pass, the render thread stalls for up to two Windows time slices (about 30 ms). `helpers` in 0.3.1 is the fix, and it works on the target PC (see "Sixth log"): the patch is in use against the real ZakoOpt 1.1.6, no `stalled` line names `zakoopt-worker` any more, and steady play has no frame above 8 ms.
 4. The owner wants optimizations, not measuring rounds, and "+50% FPS everywhere". Told him several times that this is not attainable everywhere on his mod set. The sixth log shows why: a steady frame takes about 1 ms and no single part of it is above 13%.
 5. What is left are moments, not steady cost (see "Sixth log"): the first 10 s after joining a world, the first use of something (class loading on the render thread, 20 to 70 ms once each per game start), rebuilding the world renderer after a settings change, opening menus.
-   Next, proposed to the owner and not started: `preload`, loading on a background thread at startup the classes that the previous session loaded during play, so first-use hitches do not land on the render thread. Also advised: Sodium "Chunk Update Threads" 4 (8 builder threads run now), and an FPS cap.
-6. Can be done any time without a log: the exact FPS limiter (step 7), useful once the owner caps FPS.
+6. 0.4.0 (2026-11-30) goes at two of these and has NOT run in a real game yet: `preload` (first-use class loading) and `packets` (bursts of queued packets). It also adds what the next round needs: a flat list of the hottest methods in every `profile` block, `heap=used/committed` on every window line, and a second, short log `logs/overdrive-summary.log` (about 1.5 KB per 30 s) that fits into a chat paste for many minutes.
+   Waiting on the owner: `logs/overdrive-summary.log` from 0.4.0, best from his most crowded lobby, and from the second game start on (the first start with 0.4.0 only records classes). Look for: the `preload:` line (how many classes, how long, how many failed), `packets:` lines (how often work was deferred), whether `[class loading]` long frames are gone, and the hottest methods of a crowded scene, which decide the next steady-state optimization.
+   Open question to him: what he pressed at 18:28:08 of the sixth log (five world renderer rebuilds in 2 s).
+7. The owner does not want an FPS cap ("no fps capping", 2026-11-30). Do not suggest one again; the exact FPS limiter (old step 7) is dropped.
 
 ## Target PC and its settings
 
-- i5-12400F (12 threads), RTX 3060, Windows 11, Java 25.0.1, 8 GB heap, plays without shaders, FPS uncapped so far (advised: cap at the monitor's refresh rate or 240).
+- i5-12400F (12 threads), RTX 3060, Windows 11, Java 25.0.1, 8 GB heap, plays without shaders, FPS uncapped, and the owner wants it that way: do not suggest a cap.
 - About 100 mods, among them Sodium 0.6.13, Nvidium, Iris, ZakoOpt 1.1.6, Lithium, ModernFix, FerriteCore, ImmediatelyFast, Exordium, Enhanced Block Entities, EntityCulling, More Culling, DashLoader, Flashback, LambDynamicLights, 3D Skin Layers, Wavey Capes, Noxesium, Fabric Loader 0.20.1. The full list is in the header of every profile log.
 - JVM arguments field in the launcher, as advised on 2026-11-30: `-Duser.language=en -XX:+UseZGC -XX:+AlwaysPreTouch --add-modules jdk.incubator.vector`. The logs since then show these `-X` options: `-XX:+UseZGC -XX:+AlwaysPreTouch -XX:+UnlockDiagnosticVMOptions -XX:-UseBASE64Intrinsics -XX:HeapDumpPath=... -Xms512m -Xmx8128m` (the launcher, Prism, appends the last ones).
 - The i5-12400F has 6 cores with two threads each and no efficiency cores, so ZakoOpt's core pinning has nothing to pick and is off.
@@ -30,8 +32,8 @@ How it got here: the first plan was to move entity, particle and tick work from 
 
 ## How the work is done
 
-- Small steps, a short report after each, tests green before reporting.
-- The game cannot be started on the development Mac (see "Decisions and dead ends"), so every in-game check is a run by the owner on the target PC. He takes the jar from the GitHub release and pastes `logs/overdrive-profile.log` into the chat. A paste is cut at roughly 60 to 80 KB, which has been about 30 seconds of play; he has been asked several times to attach the file instead and has not.
+- Small steps with a short report after each were the rule until 2026-11-30; since then the owner asks for long stretches of work per turn on this project. Tests green before reporting, always.
+- The game cannot be started on the development Mac (see "Decisions and dead ends"), so every in-game check is a run by the owner on the target PC. He takes the jar from the GitHub release and pastes `logs/overdrive-profile.log` into the chat. A paste is cut at roughly 60 to 80 KB, which has been about 30 seconds of play; he has been asked several times to attach the file instead and has not. Since 0.4.0 ask for `logs/overdrive-summary.log` instead: it is written for pasting.
 - Delivery of a new version: bump `mod_version` in `gradle.properties`, build, commit, push, `gh release create v<version> build/libs/overdrive-<version>.jar`. Plain `git push` has no credentials on the Mac; use `git -c credential.helper= -c credential.helper='!gh auth git-credential' push origin master`.
 - Keep this file current after every step.
 
@@ -58,12 +60,11 @@ How it got here: the first plan was to move entity, particle and tick work from 
 | 3. Parallel entity vertex building | Dropped: ZakoOpt already does it on 1.21.4 (see below) |
 | 4. Parallel particles | Dropped: ZakoOpt already does it on 1.21.4 |
 | 5. Lower update rate for far entities | Dropped: ZakoOpt has entity, player and item LOD plus animation freeze |
-| 6. Spike removal for the hitches left after ZGC (see "Second log", "Fourth log", "Fifth log") | 0.3.0 `noyield` (no visible effect), 0.3.1 `helpers` (aimed at the entity-pass stalls, not yet measured) |
-| 7. Exact FPS limiter (even frame times when an FPS cap is set; vanilla's limiter drifts and jitters) | Next, does not need the log |
+| 2h. Reporting 0.4.0: flat list of the hottest methods in each `profile` block, `heap=` per window, short log `logs/overdrive-summary.log` | Done, not yet run in a real game |
+| 6. Spike removal for the hitches left after ZGC (see "Second log", "Fourth log", "Fifth log", "Sixth log") | 0.3.0 `noyield` (no visible effect), 0.3.1 `helpers` (confirmed on the gaming PC: entity-pass stalls gone), 0.4.0 `preload` and `packets` (not yet run in a real game) |
+| 7. Exact FPS limiter | Dropped: the owner does not want an FPS cap |
 
 Reading a 0.2.0 log: Minecraft's own classes appear under intermediary names (`class_761.method_22710`) because the game is not deobfuscated on the target PC. Translate them with `tools/decode-log.py` (it reads the Yarn mappings in `~/.gradle/caches/fabric-loom/1.21.4/`) before drawing conclusions. Mod classes keep their real names, and handlers merged in by other mods carry the mod id in the method name.
-
-Notes for step 7 (exact FPS limiter): vanilla `RenderSystem.limitDisplayFPS` stores the actual wake-up time as the start of the next interval, so every oversleep adds up, and it waits with `glfwWaitEventsTimeout`, which is only millisecond-accurate on Windows. Plan: keep a deadline schedule (next = previous deadline + interval, reset when more than one interval behind), wait coarsely with `glfwWaitEventsTimeout`, then spin for the last millisecond or so. Feature key `pacing`. The profiler already measures the limiter at its call site, so replacing the method does not break the `fpsLimit` section.
 
 ## First log (2026-11-30, 0.1.0, Windows 11, Java 25.0.1, 8 GB heap, uncapped FPS)
 
@@ -114,9 +115,13 @@ Notes for step 7 (exact FPS limiter): vanilla `RenderSystem.limitDisplayFPS` sto
 | Feature | Since | What it does | Why |
 |---|---|---|---|
 | `helpers` | 0.3.1 | `mixin/helpers/ZakoOptStreamMixin` (`@Pseudo`, target `zako.opt.particle.Workers$Stream`) replaces the `Thread.onSpinWait()` in ZakoOpt's helper loop `work()` with `compat/HelperIdle.idle()`: spin for 20 us without work, then `Thread.yield()` until 200 us, then 0.5 ms naps; the idle clock restarts when the helper enters `work()` or takes an item | Fifth log: the stalls. Idle helpers that sleep leave free cores, so a thread that holds a lock the render thread needs can finish at once. ZakoOpt's parallelism stays: while items keep coming a helper never gets past the spin phase. |
+| `preload` | 0.4.0 | `preload/Preloader`: a background thread (normal priority) waits until the loading screen is gone, notes which classes are loaded by then, and loads the classes listed in `<game dir>/overdrive/classes.txt` with `Class.forName(name, false, loader)`, i.e. without running their static setup. Every 30 s and at exit it rewrites that file with the classes loaded since the start-up. Candidates are the class files of the game jar, every mod (`ModContainer.getRootPaths`) and the jars on `java.class.path`; whether a class is loaded is asked from Fabric Loader's class loader (`findLoadedClassFwd` by reflection, else `FabricLauncherBase.getLauncher().isClassLoaded`). No mixins. | Sixth log: 20 to 70 ms frames spent in `[class loading]` the first time a hand, villager, chat or menu is used. Works from the second game start on. Static setup, lambda linking and the JIT still happen at first use. |
+| `packets` | 0.4.0 | `mixin/packets/MinecraftClientTasksMixin` wraps the `runTasks()` call in `MinecraftClient.render` (MixinExtras `@WrapOperation`): while a world is shown (no loading overlay, no "Loading terrain" screen) queued tasks run one by one until `smooth/PacketBudget` says the frame's share is used up: as long as the game spent on everything else since the last share, at least 2 ms. The rest runs in the next frames in the same order; work that has waited 50 ms is run in one go. `ChunkBatchSizeCalculatorMixin` reads its clock through `PacketBudget.workClock`, which stands still while work waits, so the chunks-per-tick figure the client reports to the server does not drop. | Second and sixth logs: frames of 16 to 47 ms whose biggest part is `packets` (a batch of chunk data handled in one frame). Queued work keeps at least half of the render thread at any frame rate; at 30 FPS the share is a whole frame and nothing changes. |
 | `noyield` | 0.3.0 | `mixin/noyield/MinecraftClientYieldMixin` redirects the `Thread.yield()` call in `MinecraftClient.render` to nothing | Vanilla offers its core to any waiting thread after every frame; `Thread.yield` showed up in the "other" samples of several spikes. |
 
-`noyield` showed no visible effect in the 0.3.0 log (stalls unchanged); it stays because it is free. `helpers` is confirmed by the 0.3.1 log ("Sixth log").
+`noyield` showed no visible effect in the 0.3.0 log (stalls unchanged); it stays because it is free. `helpers` is confirmed by the 0.3.1 log ("Sixth log"). `preload` and `packets` are tested (see "How to build and test") but have not run in a real game.
+
+Risks to watch in the first 0.4.0 log and reports: `packets` changing how fast chunks appear after a join or teleport (it should not: the reported chunk rate is compensated) or anything feeling delayed on a server; `preload` making the first seconds on the title screen busy (one thread, expected) or failing many classes (`preload:` line). Either is switched off with its line in `config/overdrive.properties`.
 
 Removed: `priority` (0.3.0 only) set the render thread to `Thread.MAX_PRIORITY`. Vanilla `MinecraftClient.run` already does that when the CPU has more than 4 threads, so it changed nothing on the target PC.
 
@@ -163,7 +168,9 @@ JAVA_HOME=~/.jdks/jdk-25.0.5.1+2/Contents/Home ./gradlew build --console=plain
 
 - Gradle must run on Java 25 (Loom 1.19.6 requires it). The mod itself is compiled for Java 21.
 - Output: `build/libs/overdrive-<version>.jar`; the version is `mod_version` in `gradle.properties`.
-- `build` also runs the tests. `MixinApplyTest` loads the real game classes through Fabric Loader and checks that every hook is called from the game method it targets. Add a row there for each new mixin.
+- `build` also runs the tests (39). `MixinApplyTest` loads the real game classes through Fabric Loader and checks that every hook is called from the game method it targets. Add a row there for each new mixin.
+- `PacketBudgetTest` runs the mixin's loop on a real `ThreadExecutor` of the game. `PreloaderTest` runs a whole session against Fabric Loader's real class loader; the two classes it needs unloaded live in `src/test/java/dev/overdrive/preload/unloaded`, which `build.gradle` hides from JUnit, because JUnit loads every class it is shown.
+- Production jars carry no refmap: Loom rewrites the mixin annotation strings to intermediary names in place. To check a target, run `javap -v` on the mixin class in the built jar.
 - Versions: Minecraft 1.21.4, Yarn 1.21.4+build.8, Fabric Loader 0.16.14, Gradle 9.8.2.
 
 ## Code layout
@@ -172,9 +179,11 @@ JAVA_HOME=~/.jdks/jdk-25.0.5.1+2/Contents/Home ./gradlew build --console=plain
 - `config/Feature.java`: list of switchable features (key, default, conflicting mod ids).
 - `config/OverdriveConfig.java`: reads and writes `config/overdrive.properties`.
 - `mixin/OverdriveMixinPlugin.java`: applies a mixin only when the feature named by its sub-package (`dev.overdrive.mixin.<feature key>`) is enabled.
-- `profiler/`: `FrameProfiler` (splits render-thread time into sections, 2-second windows, keeps the section split of the longest frame), `GcClock` (GC pause time), `SpikeSampler` (call stacks of long frames), `Section`, `Snapshot` (numbers for overlay and log), `ProfileLog` (writes `logs/overdrive-profile.log`).
+- `profiler/`: `FrameProfiler` (splits render-thread time into sections, 2-second windows, keeps the section split of the longest frame), `GcClock` (GC pause time), `SpikeSampler` (call stacks of long frames), `Section`, `Snapshot` (numbers for overlay and log), `ProfileLog` (writes `logs/overdrive-profile.log` and `logs/overdrive-summary.log`), `Summary` (what goes into the short log).
 - `mixin/profiler/`: the measuring hooks. `mixin/overlay/`: the on-screen box.
 - `mixin/noyield/MinecraftClientYieldMixin.java`: feature `noyield`.
+- `preload/`: feature `preload`: `ClassIndex` (class names in the game, mods and libraries), `LoadedClasses` (asks the class loader), `Preloader` (the thread, the record file).
+- `smooth/PacketBudget.java` and `mixin/packets/`: feature `packets`.
 - `mixin/helpers/ZakoOptStreamMixin.java` and `compat/HelperIdle.java`: feature `helpers`, the patch of ZakoOpt's helper loop.
 - `src/test/java/zako/opt/particle/Workers.java`: stand-in for ZakoOpt's class, so the `helpers` mixin can be tested without ZakoOpt.
 - `tools/decode-log.py`: turns the intermediary names in a profile log into Yarn names.
@@ -186,6 +195,10 @@ Times are exclusive averages in ms per frame. Each log line ends with `gc=` (GC 
 Every frame of 15 ms or more (not counting the FPS limiter) is followed by a `spike` block: the frame's sections, then up to eight lines of `samples x section: innermost call < caller < ...`, taken every 1 ms from the 5th ms of the frame on (the frame that enters a world included, although it starts on a menu). The lines are a pruned call tree per section: each names the deepest call that still holds at least 80% of its samples, and indented lines split the line above (parts with at least 20% of the section's samples, two levels deep). `[class loading]` and `[lambda linking]` stand for everything inside the class loader or call-site linker, so the next name is the code that triggered it. Only the first name of a line has its package. A `stalled` line follows the spike line when the render thread took 3 ms or more to hand over its stack or the sampler woke 3 ms or more late: a thread only hands over its stack while it runs Java code, so a long wait means it was not running or was inside the JVM (class loading, memory); the line also lists the other runnable threads by name without their number.
 
 Every 30 s in a world a `profile` block follows: the same kind of call tree for all frames together (one look in five is kept for it, long frame or not), with shares of the render thread's time instead of counts, parts from 2.5%, up to 24 lines. This is what says where average FPS goes; spike blocks only cover long frames.
+
+Since 0.4.0 a profile block ends with `hottest methods:`, a flat list (up to 14 lines, from 1% of the samples) of `section: innermost call < the game or mod code that called it`. It names costs that are spread over many callers, which the tree cuts off. LWJGL's bare native-call stubs are skipped, so a GL call shows as `GL11C.nglDrawElements`, and class loading and lambda linking count as the innermost call. A `packets:` line before the block says how many frames left queued work for the next frame and the longest wait. A `preload:` line appears once, after the title screen. Every window line ends with `heap=used/committedMB`.
+
+`logs/overdrive-summary.log` (0.4.0) is the same information cut down for pasting: every 30 s one line of frame rate (average, lowest 2 s window, slowest 1%, longest frame, number and total of long frames, entities, GC, heap), one line with the average frame split by section, the three longest frames with the first line of their call tree, the `packets:` line and the hottest methods (12 lines).
 
 `tools/decode-log.py <log>` prints a log with the intermediary names replaced by Yarn names.
 

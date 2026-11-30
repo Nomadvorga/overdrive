@@ -25,7 +25,9 @@ class MixinApplyTest {
     @CsvSource(delimiter = '|', value = {
         "net.minecraft.client.MinecraftClient | render>frameStart tick>tickBegin tick>tickEnd"
             + " render>packetsBegin render>packetsEnd render>blitBegin render>blitEnd render>limitBegin render>limitEnd"
-            + " render>keepCore",
+            + " render>keepCore render>budgetTasks",
+        "net.minecraft.client.network.ChunkBatchSizeCalculator | <init>>workClock onStartChunkSend>workClock"
+            + " onChunkSent>workClock",
         "net.minecraft.client.render.WorldRenderer | setupTerrain>terrainSetupBegin setupTerrain>terrainSetupEnd"
             + " updateChunks>terrainSetupBegin updateChunks>terrainSetupEnd"
             + " renderLayer>terrainDrawBegin renderLayer>terrainDrawEnd"

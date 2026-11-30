@@ -5,8 +5,10 @@ Client-side performance mod for Minecraft 1.21.4 on Fabric. It needs only Fabric
 Current state:
 
 - `helpers`: ZakoOpt's helper threads no longer busy-wait on every core while entities are drawn, which stalled frames for 15 to 35 ms.
+- `preload`: game and mod code that the last session loaded during play is loaded in the background once the title screen is up, so the first use of a hand, a villager or a menu no longer freezes a frame. Works from the second game start on.
+- `packets`: a burst of packets from the server (a batch of chunks) is spread over several frames instead of stretching one frame to 10 to 50 ms.
 - `noyield`: the game no longer gives its core away after every frame.
-- A frame profiler: it shows where each frame's time goes, in an on-screen box and in `logs/overdrive-profile.log`, names the code behind every long frame and prints a profile of all frames every 30 seconds.
+- A frame profiler: it shows where each frame's time goes, in an on-screen box and in `logs/overdrive-profile.log`, names the code behind every long frame and prints a profile of all frames every 30 seconds. `logs/overdrive-summary.log` is a short version of it, small enough to paste into a chat.
 
 See [CONTEXT.md](CONTEXT.md) for the plan, the measurements and the status.
 

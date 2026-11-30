@@ -11,7 +11,11 @@ public enum Feature {
     /** Idle helper threads of ZakoOpt give up their core instead of busy-waiting on it. */
     HELPERS("helpers", true),
     /** The render thread no longer hands its core to other threads after every frame. */
-    NOYIELD("noyield", true);
+    NOYIELD("noyield", true),
+    /** Classes the last session loaded during play are loaded in the background once the game has started. */
+    PRELOAD("preload", true),
+    /** A burst of packets from the server is spread over several frames instead of stretching one. */
+    PACKETS("packets", true);
 
     public final String key;
     public final boolean defaultOn;

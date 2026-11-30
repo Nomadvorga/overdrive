@@ -83,6 +83,33 @@ class SpikeSamplerTest {
     }
 
     @Test
+    void listsTheHottestMethodsWithTheCodeThatCalledThem() {
+        SpikeSampler.Profile profile = new SpikeSampler.Profile();
+        for (int i = 0; i < 60; i++) {
+            profile.add(Section.SWAP, sample(Section.SWAP, "org.lwjgl.system.JNI.invokePV", "org.lwjgl.glfw.GLFW.glfwSwapBuffers",
+                    "com.mojang.blaze3d.systems.RenderSystem.flipFrame", "net.minecraft.class_1041.method_15998").stack());
+        }
+        for (int i = 0; i < 30; i++) {
+            // the same method reached from two callers is one entry: that is what the call tree cannot show
+            profile.add(Section.OTHER, sample(Section.OTHER, "net.minecraft.class_4588.method_22912",
+                    i < 15 ? "a.Sky.draw" : "a.Fog.draw", "a.Game.render").stack());
+        }
+        for (int i = 0; i < 9; i++) {
+            profile.add(Section.ENTITIES, sample(Section.ENTITIES, "java.lang.ClassLoader.defineClass1",
+                    "net.fabricmc.loader.impl.launch.knot.KnotClassLoader.loadClass", "java.util.Optional.flatMap",
+                    "net.minecraft.class_3885.method_43211").stack());
+        }
+        profile.add(Section.HUD, sample(Section.HUD, "a.Hud.rare", "a.Game.render").stack());
+
+        assertEquals(List.of(
+                "    60% swap: GLFW.glfwSwapBuffers < RenderSystem.flipFrame",
+                "    30% other: class_4588.method_22912",
+                "    9% entities: [class loading] < class_3885.method_43211",
+                "    1% hud: Hud.rare"), profile.hottest(10));
+        assertEquals(2, profile.hottest(2).size());
+    }
+
+    @Test
     void reportsAStallOnlyWhenTheRenderThreadWasOutOfReach() {
         assertEquals(null, new SpikeSampler.Spike(List.of(), 2_000_000, 1_000_000, "8 w").stall());
         assertEquals("  stalled: no stack from the render thread for 29.4 ms, sampler woke 0.3 ms late;"

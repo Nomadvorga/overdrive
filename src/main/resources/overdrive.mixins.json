@@ -8,6 +8,8 @@
     "helpers.ZakoOptStreamMixin",
     "noyield.MinecraftClientYieldMixin",
     "overlay.InGameHudOverlayMixin",
+    "packets.ChunkBatchSizeCalculatorMixin",
+    "packets.MinecraftClientTasksMixin",
     "profiler.GameRendererMixin",
     "profiler.InGameHudMixin",
     "profiler.MinecraftClientMixin",
