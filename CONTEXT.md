@@ -4,11 +4,33 @@ Last updated: 2026-11-30
 
 ## What this is
 
-Overdrive is a client-side performance mod for Minecraft 1.21.4 on Fabric (OpenGL).
+Overdrive is a client-side performance mod for Minecraft 1.21.4 on Fabric (OpenGL). Current version: 0.2.0.
 
-Goal: about +50% FPS in heavy scenes (many mobs, items, chests, particles) and steadier frame times everywhere, without visible quality loss and without breaking other mods. "+50% in every case" is not promised: in an empty field the remaining cost is not something a mod can remove.
+Goal: no lag spikes and steady frame times, without visible quality loss and without breaking other mods. The owner also asked for "+50% FPS in any case"; that is not promised and, as the logs show, not the problem: the game already runs at 250 to 1900 FPS, and what is felt are single long frames.
 
-Why this direction: on the target PC (i5-12400F, RTX 3060, no shaders, Sodium + Nvidium and about 15 other optimization mods) terrain is already cheap and the GPU is mostly idle. The limit is the single render thread, which still does entities, block entities, particles and the client tick while the other CPU threads sit idle. The first plan was to move that work onto worker threads; ZakoOpt, which is installed there, turned out to do that already, so Overdrive now goes after frame-time spikes instead (see Status).
+How it got here: the first plan was to move entity, particle and tick work from the single render thread onto idle CPU threads. ZakoOpt, which is installed on the target PC, turned out to do that already. So Overdrive became a measuring tool first (profiler, then spike sampler) and fixes only what the measurements name. So far the measurements removed the biggest spike source with a setting (ZGC) instead of code.
+
+## Where things stand (read this first)
+
+1. Done: profiler and spike sampler, released as 0.2.0. No optimization code exists in the mod yet.
+2. Done on the target PC: ZGC is on, GC pauses are gone, steady play is smooth.
+3. Waiting on the owner: a log taken with 0.2.0 that contains `spike` blocks.
+4. Next: read those blocks, name the code behind each hitch listed under "Second log", and fix them one at a time as switchable features (step 6).
+5. Can be done any time without a log: the exact FPS limiter (step 7), useful once the owner caps FPS.
+
+## Target PC and its settings
+
+- i5-12400F (12 threads), RTX 3060, Windows 11, Java 25.0.1, 8 GB heap, plays without shaders, FPS uncapped so far (advised: cap at the monitor's refresh rate or 240).
+- About 100 mods, among them Sodium 0.6.13, Nvidium, Iris, ZakoOpt 1.1.6, Lithium, ModernFix, FerriteCore, ImmediatelyFast, Exordium, Enhanced Block Entities, EntityCulling, More Culling, DashLoader, Flashback, LambDynamicLights, 3D Skin Layers, Wavey Capes, Noxesium, Fabric Loader 0.20.1. The full list is in the header of every profile log.
+- JVM arguments field in the launcher, as of 2026-11-30: `-Duser.language=en -XX:+UseZGC -XX:+AlwaysPreTouch --add-modules jdk.incubator.vector`. The launcher itself appends `-Xms512m -Xmx8128m` and a few diagnostic options.
+- Before that the field held a full G1 tuning set. Adding `-XX:+UseZGC` next to `-XX:+UseG1GC` stops the JVM with "Multiple garbage collectors selected", so always hand over the whole argument line, never "add this flag".
+
+## How the work is done
+
+- Small steps, a short report after each, tests green before reporting.
+- The game cannot be started on the development Mac (see "Decisions and dead ends"), so every in-game check is a run by the owner on the target PC. He takes the jar from the GitHub release and pastes `logs/overdrive-profile.log` into the chat.
+- Delivery of a new version: bump `mod_version` in `gradle.properties`, build, commit, push, `gh release create v<version> build/libs/overdrive-<version>.jar`. Plain `git push` has no credentials on the Mac; use `git -c credential.helper= -c credential.helper='!gh auth git-credential' push origin master`.
+- Keep this file current after every step.
 
 ## Rules the mod follows
 
@@ -22,7 +44,7 @@ Why this direction: on the target PC (i5-12400F, RTX 3060, no shaders, Sodium + 
 | Step | State |
 |---|---|
 | 1. Project skeleton that compiles | Done |
-| 2. Frame profiler (overlay + log file) | Done, not yet run in a real game |
+| 2. Frame profiler (overlay + log file) | Done, ran on the gaming PC (0.1.0) |
 | 2b. Spike attribution: per window, what the longest frame was spent on, plus GC pauses | Done, ran on the gaming PC (0.1.0) |
 | 2c. Finer attribution (0.1.1): sections packets, hand, screen, blit, events; slowest entity of the longest frame; GC collector and JVM arguments in the log header; on-screen warning when a pausing collector freezes the game | Done, ran on the gaming PC (0.1.1) |
 | 2d. Spike sampler (0.2.0): a second thread records the section and call stack of the render thread while a frame runs long; frames of 15 ms or more get a `spike` block in the log | Done, not yet run in a real game |
@@ -32,7 +54,9 @@ Why this direction: on the target PC (i5-12400F, RTX 3060, no shaders, Sodium + 
 | 6. Spike removal for the hitches left after ZGC (see "Second log") | Next, needs a 0.2.0 log with `spike` blocks |
 | 7. Exact FPS limiter (even frame times when an FPS cap is set; vanilla's limiter drifts and jitters) | Next, does not need the log |
 
-Waiting on: a third log from the gaming PC, taken with 0.2.0. Minecraft's own classes show up in it under intermediary names (`class_761.method_22710`); translate them with the Yarn mappings before reading.
+Reading a 0.2.0 log: Minecraft's own classes appear under intermediary names (`class_761.method_22710`) because the game is not deobfuscated on the target PC. Translate them with the Yarn mappings in `~/.gradle/caches/fabric-loom/1.21.4/` (`net.fabricmc.yarn.1_21_4.1.21.4+build.8-v2`) before drawing conclusions. Mod classes keep their real names, and handlers merged in by other mods carry the mod id in the method name.
+
+Notes for step 7 (exact FPS limiter): vanilla `RenderSystem.limitDisplayFPS` stores the actual wake-up time as the start of the next interval, so every oversleep adds up, and it waits with `glfwWaitEventsTimeout`, which is only millisecond-accurate on Windows. Plan: keep a deadline schedule (next = previous deadline + interval, reset when more than one interval behind), wait coarsely with `glfwWaitEventsTimeout`, then spin for the last millisecond or so. Feature key `pacing`. The profiler already measures the limiter at its call site, so replacing the method does not break the `fpsLimit` section.
 
 ## First log (2026-11-30, 0.1.0, Windows 11, Java 25.0.1, 8 GB heap, uncapped FPS)
 
