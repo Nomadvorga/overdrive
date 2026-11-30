@@ -15,7 +15,9 @@ public enum Feature {
     /** Classes the last session loaded during play are loaded in the background once the game has started. */
     PRELOAD("preload", true),
     /** A burst of packets from the server is spread over several frames instead of stretching one. */
-    PACKETS("packets", true);
+    PACKETS("packets", true),
+    /** The text form of a render layer is built once instead of on every request. */
+    STRINGS("strings", true);
 
     public final String key;
     public final boolean defaultOn;

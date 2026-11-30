@@ -79,12 +79,21 @@ public final class Preloader {
 
     private void run(BooleanSupplier gameStarted, Consumer<String> note) {
         try {
+            stage("waiting for the game to finish loading");
             while (!gameStarted.getAsBoolean()) {
                 Thread.sleep(READY_POLL_MILLIS);
             }
-            Result result = preload(ClassIndex.names(ClassIndex.roots()));
+            stage("listing the classes of the game and the mods");
+            long start = System.nanoTime();
+            List<Path> roots = ClassIndex.roots();
+            String[] names = ClassIndex.names(roots);
+            note.accept(String.format(Locale.ROOT, "preload: %d class names found in %d jars and folders in %.1f s",
+                    names.length, roots.size(), (System.nanoTime() - start) / 1e9));
+            stage("loading the classes of the last session");
+            Result result = preload(names);
             Overdrive.LOG.info(result.describe());
             note.accept(result.describe());
+            stage(null);
             Runtime.getRuntime().addShutdownHook(new Thread(this::record, "Overdrive preload record"));
             while (true) {
                 Thread.sleep(RECORD_MILLIS);
@@ -94,7 +103,25 @@ public final class Preloader {
             // the game is closing
         } catch (Throwable e) {
             Overdrive.LOG.warn("preload stopped", e);
+            StackTraceElement[] trace = e.getStackTrace();
+            note.accept("preload stopped while " + stage + ": " + e + (trace.length == 0 ? "" : " at " + trace[0]));
+            stage(null);
         }
+    }
+
+    private static volatile String stage;
+    private static volatile long stageStart;
+
+    private static void stage(String now) {
+        stageStart = System.nanoTime();
+        stage = now;
+    }
+
+    /** What the preload thread is busy with and for how long, or null when it has finished or is off. */
+    public static String status() {
+        String now = stage;
+        return now == null ? null
+                : String.format(Locale.ROOT, "preload: %s, for %.0f s now", now, (System.nanoTime() - stageStart) / 1e9);
     }
 
     /**

@@ -17,7 +17,8 @@
     "profiler.RenderLayerMixin",
     "profiler.RenderSystemMixin",
     "profiler.WindowMixin",
-    "profiler.WorldRendererMixin"
+    "profiler.WorldRendererMixin",
+    "strings.MultiPhaseStringMixin"
   ],
   "injectors": {
     "defaultRequire": 0

@@ -234,12 +234,15 @@ final class SpikeSampler {
     /** Call stacks gathered into one tree per section, so thousands of samples take no more room than a few. */
     static final class Profile {
         private final Map<Section, Node> roots = new EnumMap<>(Section.class);
-        private final Map<String, Integer> hot = new HashMap<>();
+        private final Map<String, Hot> hot = new HashMap<>();
         private int count;
 
         void add(Section section, StackTraceElement[] stack) {
             count++;
-            hot.merge(hotKey(section, stack), 1, Integer::sum);
+            int inner = innermost(stack);
+            Hot method = hot.computeIfAbsent(section.label + ": " + innerName(stack, inner), key -> new Hot());
+            method.count++;
+            method.callers.merge(callers(stack, inner), 1, Integer::sum);
             Node node = roots.computeIfAbsent(section, key -> new Node(null, null));
             node.count++;
             for (int i = stack.length - 1; i >= 0; i--) {
@@ -269,17 +272,36 @@ final class SpikeSampler {
 
         /**
          * The methods the samples were taken in, most samples first, from 1% of all samples: a flat list, which
-         * names small costs spread over many callers that the tree above cuts off.
+         * names small costs spread over many callers that the tree above cuts off. Each comes with the callers it
+         * was most often reached from, and their part of its samples when there were others.
          */
         List<String> hottest(int maxLines) {
-            List<Map.Entry<String, Integer>> order = new ArrayList<>(hot.entrySet());
-            order.sort((a, b) -> b.getValue() != a.getValue().intValue() ? b.getValue() - a.getValue() : a.getKey().compareTo(b.getKey()));
+            List<Map.Entry<String, Hot>> order = new ArrayList<>(hot.entrySet());
+            order.sort((a, b) -> b.getValue().count != a.getValue().count ? b.getValue().count - a.getValue().count
+                    : a.getKey().compareTo(b.getKey()));
             List<String> lines = new ArrayList<>();
-            for (Map.Entry<String, Integer> entry : order) {
-                if (lines.size() == maxLines || entry.getValue() * 100 < count) {
+            for (Map.Entry<String, Hot> entry : order) {
+                Hot method = entry.getValue();
+                if (lines.size() == maxLines || method.count * 100 < count) {
                     break;
                 }
-                lines.add("    " + Math.round(entry.getValue() * 100.0 / count) + "% " + entry.getKey());
+                StringBuilder line = new StringBuilder("    ").append(Math.round(method.count * 100.0 / count)).append("% ")
+                        .append(entry.getKey());
+                String callers = "";
+                int most = 0;
+                for (Map.Entry<String, Integer> from : method.callers.entrySet()) {
+                    if (from.getValue() > most || from.getValue() == most && from.getKey().compareTo(callers) < 0) {
+                        callers = from.getKey();
+                        most = from.getValue();
+                    }
+                }
+                if (!callers.isEmpty()) {
+                    line.append(" < ").append(callers);
+                    if (most < method.count) {
+                        line.append(" (").append(Math.round(most * 100.0 / method.count)).append("% via these)");
+                    }
+                }
+                lines.add(line.toString());
             }
             return lines;
         }
@@ -360,38 +382,63 @@ final class SpikeSampler {
         }
     }
 
+    /** One method of the flat list: its samples, and how many came through each chain of callers. */
+    private static final class Hot {
+        int count;
+        final Map<String, Integer> callers = new HashMap<>();
+    }
+
+    private static final int HOT_CALLERS = 2;
+
     /**
-     * "section: innermost call < the game or mod code that made it". Class loading and lambda linking count as the
-     * innermost call, and the bare native-call stubs of LWJGL are skipped: the GL function above them says more.
+     * The index of the call a sample is billed to in the flat list: the innermost one, except that everything
+     * inside class loading or lambda linking counts as that, and the bare native-call stubs of LWJGL are skipped,
+     * because the GL function above them says more.
      */
-    static String hotKey(Section section, StackTraceElement[] stack) {
-        int inner = 0;
-        String innerName = null;
+    static int innermost(StackTraceElement[] stack) {
         for (int i = stack.length - 1; i >= 0; i--) {
-            String machinery = machinery(stack[i]);
-            if (machinery != null) {
-                inner = i;
-                innerName = machinery;
-                break;
+            if (machinery(stack[i]) != null) {
+                return i;
             }
         }
-        if (innerName == null) {
-            while (inner < stack.length - 1 && stack[inner].getClassName().equals("org.lwjgl.system.JNI")) {
-                inner++;
-            }
-            innerName = stack.length == 0 ? "?" : simple(frame(stack[inner]));
+        int inner = 0;
+        while (inner < stack.length - 1 && stack[inner].getClassName().equals("org.lwjgl.system.JNI")) {
+            inner++;
         }
-        StringBuilder key = new StringBuilder(section.label).append(": ").append(innerName);
-        if (stack.length > 0 && (innerName.startsWith("[") || library(frame(stack[inner])))) {
-            for (int i = inner + 1; i < stack.length; i++) {
-                String frame = frame(stack[i]);
-                if (!library(frame) && machinery(stack[i]) == null && !frame.contains("mixinextras$")) {
-                    key.append(" < ").append(simple(frame));
-                    break;
-                }
-            }
+        return inner;
+    }
+
+    static String innerName(StackTraceElement[] stack, int inner) {
+        if (stack.length == 0) {
+            return "?";
         }
-        return key.toString();
+        String machinery = machinery(stack[inner]);
+        return machinery != null ? machinery : simple(frame(stack[inner]));
+    }
+
+    /**
+     * The nearest callers that say what the call was for: game or mod code, leaving out libraries, the game's thin
+     * wrappers around OpenGL, and repeats of the same method (recursion).
+     */
+    static String callers(StackTraceElement[] stack, int inner) {
+        StringBuilder callers = new StringBuilder();
+        String last = stack.length == 0 ? "" : frame(stack[inner]);
+        int named = 0;
+        for (int i = inner + 1; i < stack.length && named < HOT_CALLERS; i++) {
+            String frame = frame(stack[i]);
+            if (library(frame) || wrapper(stack[i]) || machinery(stack[i]) != null || frame.contains("mixinextras$")
+                    || frame.equals(last)) {
+                continue;
+            }
+            callers.append(named++ == 0 ? "" : " < ").append(simple(frame));
+            last = frame;
+        }
+        return callers.toString();
+    }
+
+    private static boolean wrapper(StackTraceElement call) {
+        String owner = call.getClassName();
+        return owner.equals("com.mojang.blaze3d.platform.GlStateManager") || owner.equals("com.mojang.blaze3d.systems.RenderSystem");
     }
 
     private static String frame(StackTraceElement call) {

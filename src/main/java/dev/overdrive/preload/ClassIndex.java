@@ -21,7 +21,10 @@ final class ClassIndex {
     private ClassIndex() {
     }
 
-    /** The game jar and every mod as Fabric Loader sees them, then the jars the launcher started Java with. */
+    /** A folder with more files than this is not a folder of classes; the rest of it is not looked at. */
+    private static final int MAX_FILES = 200_000;
+
+    /** The game jar and every mod as Fabric Loader sees them, then what the launcher started Java with. */
     static List<Path> roots() {
         List<Path> roots = new ArrayList<>();
         for (ModContainer mod : FabricLoader.getInstance().getAllMods()) {
@@ -61,7 +64,7 @@ final class ClassIndex {
 
     private static void directory(Path root, Set<String> into) throws IOException {
         try (Stream<Path> files = Files.walk(root)) {
-            files.forEach(file -> {
+            files.limit(MAX_FILES).forEach(file -> {
                 Path inside = root.relativize(file);
                 StringBuilder entry = new StringBuilder();
                 for (Path part : inside) {

@@ -29,12 +29,23 @@ final class Summary {
     private double gcMs;
     private final double[] sectionMs = new double[SECTIONS.length];
     private String heap = "";
+    private double allocMb;
+    private int allocWindows;
     private int longFrames;
     private double longFramesMs;
     private final List<LongFrame> longest = new ArrayList<>();
 
-    /** One measuring window; {@code windowSeconds} is its length. */
-    void window(Snapshot snapshot, double windowSeconds, String heap) {
+    /**
+     * One measuring window.
+     *
+     * @param windowSeconds its length
+     * @param allocMb megabytes a second the render thread allocated in it, negative when unknown
+     */
+    void window(Snapshot snapshot, double windowSeconds, String heap, double allocMb) {
+        if (allocMb >= 0) {
+            this.allocMb += allocMb;
+            allocWindows++;
+        }
         double windowFrames = snapshot.fps() * windowSeconds;
         windows++;
         frames += windowFrames;
@@ -66,7 +77,7 @@ final class Summary {
     }
 
     /** The lines for everything since the last call, then starts over. Empty when no window was measured. */
-    List<String> take(String time, SpikeSampler.Profile profile, String packets) {
+    List<String> take(String time, SpikeSampler.Profile profile, String packets, String preload) {
         List<String> lines = new ArrayList<>();
         if (windows == 0 || frames <= 0) {
             clear();
@@ -74,9 +85,10 @@ final class Summary {
         }
         double frameMs = seconds * 1000 / frames;
         lines.add(String.format(Locale.ROOT, "%s %.0f s: %.0f fps (lowest 2 s: %.0f), slowest 1%% of frames up to %.1f ms, longest frame"
-                + " %.1f ms, %d frames of 15 ms or more (%.0f ms together), %.0f entities, gc %.0f ms, heap %s",
+                + " %.1f ms, %d frames of 15 ms or more (%.0f ms together), %.0f entities, gc %.0f ms, heap %s%s",
                 time, seconds, frames / seconds, lowestFps, worstP99Ms, longestMs, longFrames, longFramesMs,
-                entityFrames / frames, gcMs, heap));
+                entityFrames / frames, gcMs, heap, allocWindows == 0 ? ""
+                        : String.format(Locale.ROOT, ", render thread allocates %.0f MB/s", allocMb / allocWindows)));
 
         List<Section> order = new ArrayList<>(List.of(SECTIONS));
         order.sort(Comparator.comparingDouble((Section section) -> sectionMs[section.ordinal()]).reversed());
@@ -99,6 +111,9 @@ final class Summary {
         if (packets != null) {
             lines.add("  " + packets);
         }
+        if (preload != null) {
+            lines.add("  " + preload);
+        }
         if (profile.count() > 0) {
             lines.add("  hottest methods, " + profile.count() + " samples:");
             lines.addAll(profile.hottest(HOT_LINES));
@@ -119,6 +134,8 @@ final class Summary {
         java.util.Arrays.fill(sectionMs, 0);
         longFrames = 0;
         longFramesMs = 0;
+        allocMb = 0;
+        allocWindows = 0;
         longest.clear();
     }
 }

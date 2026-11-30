@@ -102,11 +102,31 @@ class SpikeSamplerTest {
         profile.add(Section.HUD, sample(Section.HUD, "a.Hud.rare", "a.Game.render").stack());
 
         assertEquals(List.of(
-                "    60% swap: GLFW.glfwSwapBuffers < RenderSystem.flipFrame",
-                "    30% other: class_4588.method_22912",
+                "    60% swap: GLFW.glfwSwapBuffers < class_1041.method_15998",
+                "    30% other: class_4588.method_22912 < Fog.draw < Game.render (50% via these)",
                 "    9% entities: [class loading] < class_3885.method_43211",
-                "    1% hud: Hud.rare"), profile.hottest(10));
+                "    1% hud: Hud.rare < Game.render"), profile.hottest(10));
         assertEquals(2, profile.hottest(2).size());
+    }
+
+    @Test
+    void namesTheCallersOfAGlCallNotTheWrappersAroundIt() {
+        StackTraceElement[] stack = sample(Section.OTHER, "org.lwjgl.system.JNI.invokeV", "org.lwjgl.opengl.GL30C.glBindFramebuffer",
+                "org.lwjgl.opengl.GL30.glBindFramebuffer", "com.mojang.blaze3d.platform.GlStateManager._glBindFramebuffer",
+                "net.minecraft.class_276.method_1235", "net.minecraft.class_4668.method_62270",
+                "net.minecraft.class_1921$class_4687.method_60895").stack();
+        int inner = SpikeSampler.innermost(stack);
+
+        assertEquals("GL30C.glBindFramebuffer", SpikeSampler.innerName(stack, inner));
+        assertEquals("class_276.method_1235 < class_4668.method_62270", SpikeSampler.callers(stack, inner));
+    }
+
+    @Test
+    void aMethodThatCallsItselfIsNotItsOwnCaller() {
+        StackTraceElement[] stack = sample(Section.OTHER, "a.MergeSort.mergeSort", "a.MergeSort.mergeSort", "a.MergeSort.mergeSort",
+                "a.Buffer.sortQuads", "a.Game.render").stack();
+
+        assertEquals("Buffer.sortQuads < Game.render", SpikeSampler.callers(stack, SpikeSampler.innermost(stack)));
     }
 
     @Test

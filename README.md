@@ -5,6 +5,7 @@ Client-side performance mod for Minecraft 1.21.4 on Fabric. It needs only Fabric
 Current state:
 
 - `helpers`: ZakoOpt's helper threads no longer busy-wait on every core while entities are drawn, which stalled frames for 15 to 35 ms.
+- `strings`: the text form of a render layer is built once instead of every time it is asked for. Iris asks for it for every layer of every banner in view, every frame, which cost time and left megabytes of garbage per second near banners.
 - `preload`: game and mod code that the last session loaded during play is loaded in the background once the title screen is up, so the first use of a hand, a villager or a menu no longer freezes a frame. Works from the second game start on.
 - `packets`: a burst of packets from the server (a batch of chunks) is spread over several frames instead of stretching one frame to 10 to 50 ms.
 - `noyield`: the game no longer gives its core away after every frame.

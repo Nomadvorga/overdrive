@@ -1,6 +1,7 @@
 package dev.overdrive.profiler;
 
 import dev.overdrive.compat.HelperIdle;
+import dev.overdrive.preload.Preloader;
 import dev.overdrive.smooth.PacketBudget;
 import java.io.BufferedWriter;
 import java.io.IOException;
@@ -9,6 +10,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.LocalTime;
 import java.time.format.DateTimeFormatter;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
 import java.util.concurrent.ExecutorService;
@@ -34,6 +36,14 @@ final class ProfileLog {
     private static BufferedWriter summaryOut;
     private static final Summary summary = new Summary();
     private static boolean helpersNoted;
+    /** False until the header is written; notes that come earlier wait in {@link #early}. */
+    private static boolean open;
+    private static final List<String> early = new ArrayList<>();
+
+    private static final com.sun.management.ThreadMXBean ALLOCATIONS =
+            ManagementFactory.getThreadMXBean() instanceof com.sun.management.ThreadMXBean bean ? bean : null;
+    private static long allocatedBytes = -1;
+    private static long allocatedAtNanos;
 
     private ProfileLog() {
     }
@@ -69,14 +79,25 @@ final class ProfileLog {
                 line("a 'spike' line follows every frame of 15 ms or more: its sections, then the code it was seen in"
                         + " (samples, section, innermost call first; indented lines split the line above)");
                 line("a 'profile' block follows every 30 s in a world: the same, for all frames together, as shares of the time");
-                line("each profile block ends with the methods the samples were taken in (innermost call, then the game or"
-                        + " mod code that called it)");
+                line("each profile block ends with the methods the samples were taken in (innermost call, then the callers it"
+                        + " was reached from most often, and their part of its samples when there were others)");
+                line("heap= is used/committed memory, alloc= is what the render thread alone allocates");
                 line("a 'stalled' line means the render thread could not be looked at for that long: it was not running,"
                         + " or was busy inside the JVM");
             } catch (IOException | RuntimeException e) {
                 System.err.println("[Overdrive] profile log disabled: " + e);
                 out = null;
             }
+            open = true;
+            for (String note : early) {
+                try {
+                    line(note);
+                } catch (IOException e) {
+                    out = null;
+                }
+                summaryLine(note);
+            }
+            early.clear();
         });
     }
 
@@ -88,16 +109,21 @@ final class ProfileLog {
             summaryLine(jvmArgs);
             summaryLine("the short log: every 30 s in a world, the frame rate, where an average frame went (ms and share),"
                     + " the three longest frames with the code they were seen in, and the methods the render thread was"
-                    + " sampled in most (innermost call, then the game or mod code that called it)");
+                    + " sampled in most (innermost call, then the callers it was reached from most often, and their part"
+                    + " of its samples when there were others)");
         } catch (IOException | RuntimeException e) {
             summaryOut = null;
         }
     }
 
-    /** One line from another part of the mod, e.g. what was preloaded; dropped while the log is not open. */
+    /** One line from another part of the mod, e.g. what was preloaded; written to both logs. */
     static void note(String text) {
         String time = LocalTime.now().format(TIME);
         WRITER.execute(() -> {
+            if (!open) {
+                early.add(time + " " + text);
+                return;
+            }
             try {
                 line(time + " " + text);
                 summaryLine(time + " " + text);
@@ -107,12 +133,33 @@ final class ProfileLog {
         });
     }
 
+    /** Megabytes a second the calling thread has allocated since the last call, or -1 when that cannot be told. */
+    private static double allocationRate() {
+        if (ALLOCATIONS == null) {
+            return -1;
+        }
+        long now = System.nanoTime();
+        long bytes;
+        try {
+            bytes = ALLOCATIONS.getCurrentThreadAllocatedBytes();
+        } catch (RuntimeException | LinkageError e) {
+            return -1;
+        }
+        long before = allocatedBytes;
+        long elapsed = now - allocatedAtNanos;
+        allocatedBytes = bytes;
+        allocatedAtNanos = now;
+        // Menus are not measured, so after one the last reading is old and covers more than this window.
+        return before < 0 || bytes < 0 || elapsed > 3_000_000_000L ? -1 : (bytes - before) / 1048576.0 / (elapsed / 1e9);
+    }
+
     /** @param windowSeconds how long the snapshot's window was */
     static void write(Snapshot snapshot, double windowSeconds) {
         String time = LocalTime.now().format(TIME);
         Runtime runtime = Runtime.getRuntime();
         long committedMb = runtime.totalMemory() >> 20;
         long usedMb = committedMb - (runtime.freeMemory() >> 20);
+        double allocMb = allocationRate();
         WRITER.execute(() -> {
             try {
                 if (!helpersNoted && HelperIdle.used()) {
@@ -122,8 +169,9 @@ final class ProfileLog {
                     summaryLine(note);
                 }
                 String heap = usedMb + "/" + committedMb + "MB";
-                line(time + " " + snapshot.logLine() + " | heap=" + heap);
-                summary.window(snapshot, windowSeconds, heap);
+                line(time + " " + snapshot.logLine() + " | heap=" + heap
+                        + (allocMb < 0 ? "" : String.format(Locale.ROOT, " alloc=%.0fMB/s", allocMb)));
+                summary.window(snapshot, windowSeconds, heap, allocMb);
             } catch (IOException e) {
                 out = null;
             }
@@ -155,10 +203,14 @@ final class ProfileLog {
     static void profile(SpikeSampler.Profile profile, long seconds) {
         String time = LocalTime.now().format(TIME);
         String packets = PacketBudget.takeStats();
+        String preload = Preloader.status();
         WRITER.execute(() -> {
             try {
                 if (packets != null) {
                     line(time + " " + packets);
+                }
+                if (preload != null) {
+                    line(time + " " + preload);
                 }
                 line(String.format(Locale.ROOT, "%s profile of %d s in a world, %d samples (shares of the render thread's time):",
                         time, seconds, profile.count()));
@@ -169,7 +221,7 @@ final class ProfileLog {
                 for (String place : profile.hottest(HOT_LINES)) {
                     line(place);
                 }
-                for (String text : summary.take(time, profile, packets)) {
+                for (String text : summary.take(time, profile, packets, preload)) {
                     summaryLine(text);
                 }
             } catch (IOException e) {

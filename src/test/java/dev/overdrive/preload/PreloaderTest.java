@@ -87,6 +87,30 @@ class PreloaderTest {
         assertEquals(List.of(NEVER_USED, USED_LATER), Preloader.read(file));
     }
 
+    /** The thread as the game starts it, against the real class path of this test run. */
+    @Test
+    void theBackgroundThreadSaysWhatItDid() throws Exception {
+        List<String> notes = new java.util.concurrent.CopyOnWriteArrayList<>();
+        boolean[] started = {false};
+
+        Preloader.start(Path.of("preload-test", "classes.txt"), () -> started[0], notes::add);
+        Thread.sleep(700);
+        assertEquals(List.of(), notes);
+        assertTrue(Preloader.status().startsWith("preload: waiting for the game to finish loading, for "), Preloader.status());
+
+        started[0] = true;
+        long deadline = System.nanoTime() + 30_000_000_000L;
+        while (notes.size() < 2 && System.nanoTime() < deadline) {
+            Thread.sleep(50);
+        }
+
+        assertEquals(2, notes.size(), notes.toString());
+        assertTrue(notes.get(0).matches("preload: \\d+ class names found in \\d+ jars and folders in \\d+\\.\\d s"), notes.get(0));
+        assertTrue(notes.get(1).matches("preload: \\d+ classes loaded ahead of use in \\d+\\.\\d s \\(\\d+ were loaded already,"
+                + " \\d+ could not be loaded\\)"), notes.get(1));
+        assertNull(Preloader.status());
+    }
+
     @Test
     void aMissingOrEmptyRecordPreloadsNothing(@TempDir Path dir) {
         assertEquals(List.of(), Preloader.read(dir.resolve("none.txt")));

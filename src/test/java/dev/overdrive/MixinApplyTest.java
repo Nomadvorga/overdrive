@@ -41,6 +41,7 @@ class MixinApplyTest {
         "com.mojang.blaze3d.systems.RenderSystem | pollEvents>eventsBegin pollEvents>eventsEnd",
         "net.minecraft.client.render.GameRenderer | renderHand>handBegin renderHand>handEnd"
             + " render>screenBegin render>screenEnd",
+        "net.minecraft.client.render.RenderLayer$MultiPhase | toString>cachedString",
         "zako.opt.particle.Workers$Stream | work>helperStarts work>helperWorks work>helperIdles",
     })
     void hooksAreCalledFromTheirTargets(String target, String expected) throws Exception {
