@@ -48,6 +48,17 @@ abstract class WorldRendererMixin {
         FrameProfiler.end(Section.ENTITIES);
     }
 
+    @Inject(method = "renderEntity", at = @At("HEAD"))
+    private void overdrive$entityBegin(CallbackInfo ci) {
+        FrameProfiler.entityBegin();
+    }
+
+    @Inject(method = "renderEntity", at = @At("RETURN"))
+    private void overdrive$entityEnd(Entity entity, double cameraX, double cameraY, double cameraZ, float tickDelta,
+            MatrixStack matrices, VertexConsumerProvider vertexConsumers, CallbackInfo ci) {
+        FrameProfiler.entityEnd(entity.getType());
+    }
+
     @Inject(method = "renderBlockEntities", at = @At("HEAD"))
     private void overdrive$blockEntitiesBegin(CallbackInfo ci) {
         FrameProfiler.begin(Section.BLOCK_ENTITIES);

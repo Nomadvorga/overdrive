@@ -23,17 +23,21 @@ import org.objectweb.asm.tree.MethodNode;
 class MixinApplyTest {
     @ParameterizedTest
     @CsvSource(delimiter = '|', value = {
-        "net.minecraft.client.MinecraftClient | render>frameStart tick>tickBegin tick>tickEnd",
+        "net.minecraft.client.MinecraftClient | render>frameStart tick>tickBegin tick>tickEnd"
+            + " render>packetsBegin render>packetsEnd render>blitBegin render>blitEnd render>limitBegin render>limitEnd",
         "net.minecraft.client.render.WorldRenderer | setupTerrain>terrainSetupBegin setupTerrain>terrainSetupEnd"
             + " updateChunks>terrainSetupBegin updateChunks>terrainSetupEnd"
             + " renderLayer>terrainDrawBegin renderLayer>terrainDrawEnd"
             + " renderEntities>entitiesBegin renderEntities>entitiesEnd"
+            + " renderEntity>entityBegin renderEntity>entityEnd"
             + " renderBlockEntities>blockEntitiesBegin renderBlockEntities>blockEntitiesEnd",
         "net.minecraft.client.particle.ParticleManager | renderParticles>particlesBegin renderParticles>particlesEnd",
         "net.minecraft.client.render.RenderLayer | draw>drawBegin draw>drawEnd",
         "net.minecraft.client.gui.hud.InGameHud | render>hudBegin render>hudEnd render>drawOverlay",
         "net.minecraft.client.util.Window | swapBuffers>swapBegin swapBuffers>swapEnd",
-        "com.mojang.blaze3d.systems.RenderSystem | limitDisplayFPS>limitBegin limitDisplayFPS>limitEnd",
+        "com.mojang.blaze3d.systems.RenderSystem | pollEvents>eventsBegin pollEvents>eventsEnd",
+        "net.minecraft.client.render.GameRenderer | renderHand>handBegin renderHand>handEnd"
+            + " render>screenBegin render>screenEnd",
     })
     void hooksAreCalledFromTheirTargets(String target, String expected) throws Exception {
         Class.forName(target, false, getClass().getClassLoader());

@@ -29,4 +29,41 @@ abstract class MinecraftClientMixin {
     private void overdrive$tickEnd(CallbackInfo ci) {
         FrameProfiler.end(Section.TICK);
     }
+
+    // The three below are hooked where render() calls them, so they still measure when another mod replaces the callee.
+
+    @Inject(method = "render(Z)V", at = @At(value = "INVOKE", target = "Lnet/minecraft/client/MinecraftClient;runTasks()V"))
+    private void overdrive$packetsBegin(boolean tick, CallbackInfo ci) {
+        FrameProfiler.begin(Section.PACKETS);
+    }
+
+    @Inject(method = "render(Z)V",
+            at = @At(value = "INVOKE", target = "Lnet/minecraft/client/MinecraftClient;runTasks()V", shift = At.Shift.AFTER))
+    private void overdrive$packetsEnd(boolean tick, CallbackInfo ci) {
+        FrameProfiler.end(Section.PACKETS);
+    }
+
+    @Inject(method = "render(Z)V", at = @At(value = "INVOKE", target = "Lnet/minecraft/client/gl/Framebuffer;draw(II)V"))
+    private void overdrive$blitBegin(boolean tick, CallbackInfo ci) {
+        FrameProfiler.begin(Section.BLIT);
+    }
+
+    @Inject(method = "render(Z)V",
+            at = @At(value = "INVOKE", target = "Lnet/minecraft/client/gl/Framebuffer;draw(II)V", shift = At.Shift.AFTER))
+    private void overdrive$blitEnd(boolean tick, CallbackInfo ci) {
+        FrameProfiler.end(Section.BLIT);
+    }
+
+    @Inject(method = "render(Z)V",
+            at = @At(value = "INVOKE", target = "Lcom/mojang/blaze3d/systems/RenderSystem;limitDisplayFPS(I)V", remap = false))
+    private void overdrive$limitBegin(boolean tick, CallbackInfo ci) {
+        FrameProfiler.begin(Section.FPS_LIMIT);
+    }
+
+    @Inject(method = "render(Z)V",
+            at = @At(value = "INVOKE", target = "Lcom/mojang/blaze3d/systems/RenderSystem;limitDisplayFPS(I)V", remap = false,
+                    shift = At.Shift.AFTER))
+    private void overdrive$limitEnd(boolean tick, CallbackInfo ci) {
+        FrameProfiler.end(Section.FPS_LIMIT);
+    }
 }

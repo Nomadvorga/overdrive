@@ -6,6 +6,7 @@
   "plugin": "dev.overdrive.mixin.OverdriveMixinPlugin",
   "client": [
     "overlay.InGameHudOverlayMixin",
+    "profiler.GameRendererMixin",
     "profiler.InGameHudMixin",
     "profiler.MinecraftClientMixin",
     "profiler.ParticleManagerMixin",

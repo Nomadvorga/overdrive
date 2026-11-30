@@ -35,6 +35,13 @@ public final class FrameProfiler {
     private static long worstGcMillis;
     private static long gcAtFrameStart;
     private static long gcAtWindowStart;
+    private static final boolean PAUSING_GC = GcClock.stopsTheGame();
+
+    private static long entityStart;
+    private static long slowestEntityNanos;
+    private static Object slowestEntityKind;
+    private static long worstEntityNanos;
+    private static Object worstEntityKind;
 
     private static volatile Snapshot latest;
 
@@ -79,6 +86,8 @@ public final class FrameProfiler {
                 worstSectionNanos[i] = sectionNanos[i] - frameBase[i];
             }
             worstGcMillis = gcNow - gcAtFrameStart;
+            worstEntityNanos = slowestEntityNanos;
+            worstEntityKind = slowestEntityKind;
         }
 
         if (now - windowStart >= WINDOW_NANOS) {
@@ -130,6 +139,24 @@ public final class FrameProfiler {
         }
     }
 
+    public static void entityBegin() {
+        if (Thread.currentThread() == renderThread) {
+            entityStart = System.nanoTime();
+        }
+    }
+
+    /** @param kind what was drawn; its {@code toString()} is only used if this turns out to be the slowest one */
+    public static void entityEnd(Object kind) {
+        if (Thread.currentThread() != renderThread) {
+            return;
+        }
+        long nanos = System.nanoTime() - entityStart;
+        if (nanos > slowestEntityNanos) {
+            slowestEntityNanos = nanos;
+            slowestEntityKind = kind;
+        }
+    }
+
     private static int current() {
         return depth == 0 ? OTHER : stack[depth - 1];
     }
@@ -142,6 +169,8 @@ public final class FrameProfiler {
         frameStart = now;
         tickedThisFrame = false;
         entitiesThisFrame = 0;
+        slowestEntityNanos = 0;
+        slowestEntityKind = null;
     }
 
     private static void reset(long now, long gcNow) {
@@ -184,7 +213,10 @@ public final class FrameProfiler {
                 (double) entities / frames,
                 worstSectionMs,
                 worstGcMillis,
-                gcNow - gcAtWindowStart);
+                gcNow - gcAtWindowStart,
+                PAUSING_GC,
+                worstEntityKind == null ? "" : worstEntityKind.toString(),
+                worstEntityNanos / 1e6);
         latest = snapshot;
         ProfileLog.write(snapshot);
     }

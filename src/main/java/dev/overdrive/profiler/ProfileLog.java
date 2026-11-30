@@ -2,6 +2,7 @@ package dev.overdrive.profiler;
 
 import java.io.BufferedWriter;
 import java.io.IOException;
+import java.lang.management.ManagementFactory;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.LocalTime;
@@ -36,7 +37,14 @@ final class ProfileLog {
                 line("java=" + System.getProperty("java.version")
                         + " cpuThreads=" + runtime.availableProcessors()
                         + " maxHeapMb=" + runtime.maxMemory() / (1024 * 1024)
-                        + " os=" + System.getProperty("os.name"));
+                        + " os=" + System.getProperty("os.name")
+                        + " gc=[" + GcClock.collectors() + "]");
+                line("jvmArgs=" + ManagementFactory.getRuntimeMXBean().getInputArguments().stream()
+                        .filter(arg -> arg.startsWith("-X"))
+                        .collect(Collectors.joining(" ")));
+                if (GcClock.stopsTheGame()) {
+                    line("this garbage collector stops the game while it works; the JVM argument -XX:+UseZGC avoids that");
+                }
                 line("mods=" + FabricLoader.getInstance().getAllMods().stream()
                         .map(ModContainer::getMetadata)
                         .filter(mod -> !mod.getId().startsWith("fabric-") && !mod.getType().equals("builtin"))

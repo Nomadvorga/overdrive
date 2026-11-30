@@ -8,16 +8,16 @@ import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 
-/** Time the FPS limiter sleeps, so a frame cap does not look like slow rendering. */
+/** Window and input events are handled inside the buffer swap; this tells them apart from waiting on the GPU. */
 @Mixin(value = RenderSystem.class, remap = false)
 abstract class RenderSystemMixin {
-    @Inject(method = "limitDisplayFPS", at = @At("HEAD"))
-    private static void overdrive$limitBegin(int fps, CallbackInfo ci) {
-        FrameProfiler.begin(Section.FPS_LIMIT);
+    @Inject(method = "pollEvents", at = @At("HEAD"))
+    private static void overdrive$eventsBegin(CallbackInfo ci) {
+        FrameProfiler.begin(Section.EVENTS);
     }
 
-    @Inject(method = "limitDisplayFPS", at = @At("RETURN"))
-    private static void overdrive$limitEnd(int fps, CallbackInfo ci) {
-        FrameProfiler.end(Section.FPS_LIMIT);
+    @Inject(method = "pollEvents", at = @At("RETURN"))
+    private static void overdrive$eventsEnd(CallbackInfo ci) {
+        FrameProfiler.end(Section.EVENTS);
     }
 }

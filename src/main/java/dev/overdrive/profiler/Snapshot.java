@@ -15,6 +15,9 @@ import java.util.Locale;
  * @param worstSectionMs where the longest frame of the window spent its time, indexed like {@code sectionMs}
  * @param worstGcMs   garbage-collector pause inside that longest frame (already counted in its sections)
  * @param gcMs        garbage-collector pauses in the whole window
+ * @param pausingGc   true when the JVM runs a collector that stops the game while it works
+ * @param worstEntity the entity that took longest to draw in the longest frame, e.g. "entity.minecraft.player"
+ * @param worstEntityMs how long that one entity took
  */
 public record Snapshot(
         double fps,
@@ -28,7 +31,12 @@ public record Snapshot(
         double entities,
         double[] worstSectionMs,
         double worstGcMs,
-        double gcMs) {
+        double gcMs,
+        boolean pausingGc,
+        String worstEntity,
+        double worstEntityMs) {
+    /** Shortest GC pause total per window worth a warning on screen. */
+    private static final double GC_WARN_MS = 10;
 
     /** One line for the log file. */
     public String logLine() {
@@ -52,6 +60,9 @@ public record Snapshot(
         lines.add(String.format(Locale.ROOT, "tick frame %.1f ms, other frames %.1f ms, %.0f entities",
                 tickFrameMs, plainFrameMs, entities));
         lines.add("worst frame: " + worstFrame(3));
+        if (pausingGc && gcMs >= GC_WARN_MS) {
+            lines.add(String.format(Locale.ROOT, "GC froze the game for %.0f ms. Fix: JVM argument -XX:+UseZGC", gcMs));
+        }
         for (Section section : byTime(sectionMs)) {
             double ms = sectionMs[section.ordinal()];
             if (share(ms) >= 0.5) {
@@ -74,6 +85,10 @@ public record Snapshot(
         }
         if (worstGcMs > 0) {
             out.append(String.format(Locale.ROOT, ", gc pause %.0f", worstGcMs));
+        }
+        if (worstEntityMs >= 1) {
+            String kind = worstEntity.substring(worstEntity.lastIndexOf('.') + 1);
+            out.append(String.format(Locale.ROOT, ", slowest entity %s %.1f", kind, worstEntityMs));
         }
         return out.toString();
     }

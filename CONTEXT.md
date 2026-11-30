@@ -23,14 +23,23 @@ Why this direction: on the target PC (i5-12400F, RTX 3060, no shaders, Sodium + 
 |---|---|
 | 1. Project skeleton that compiles | Done |
 | 2. Frame profiler (overlay + log file) | Done, not yet run in a real game |
-| 2b. Spike attribution: per window, what the longest frame was spent on, plus GC pauses | Done, not yet run in a real game |
+| 2b. Spike attribution: per window, what the longest frame was spent on, plus GC pauses | Done, ran on the gaming PC (0.1.0) |
+| 2c. Finer attribution (0.1.1): sections packets, hand, screen, blit, events; slowest entity of the longest frame; GC collector and JVM arguments in the log header; on-screen warning when a pausing collector freezes the game | Done, not yet run in a real game |
 | 3. Parallel entity vertex building | Dropped: ZakoOpt already does it on 1.21.4 (see below) |
 | 4. Parallel particles | Dropped: ZakoOpt already does it on 1.21.4 |
 | 5. Lower update rate for far entities | Dropped: ZakoOpt has entity, player and item LOD plus animation freeze |
-| 6. Spike removal (tick frames, GC pauses, whatever the log names) | Next, needs the log |
+| 6. Spike removal for the non-GC spikes (see "First log") | Next, needs a 0.1.1 log taken with ZGC on |
 | 7. Exact FPS limiter (even frame times when an FPS cap is set; vanilla's limiter drifts and jitters) | Next, does not need the log |
 
-Waiting on: a run of the profiler on the gaming PC. Put `build/libs/overdrive-0.1.0.jar` in `mods`, play in the worst-FPS and worst-stutter places, then read `logs/overdrive-profile.log`. The `worst frame:` part of each line names the cause of the spikes, and that decides what step 6 fixes first.
+Waiting on: a second log from the gaming PC, taken with 0.1.1 and with `-XX:+UseZGC` in the JVM arguments.
+
+## First log (2026-11-30, 0.1.0, Windows 11, Java 25.0.1, 8 GB heap, uncapped FPS)
+
+- Average FPS is 300 to 900 (frames of 1 to 3 ms). Average FPS is not the problem; spikes are.
+- GC pauses are the main spike: in 24 of 32 two-second windows the longest frame held a GC pause, in 17 the pause was most of that frame. Pauses 6 to 61 ms, one 181 ms, 1.5 s in total over 64 s. That is the default G1 collector. Fix is a setting, not code: JVM argument `-XX:+UseZGC`. Capping FPS also cuts the garbage rate.
+- Other spikes, to be explained by the 0.1.1 log: entities 43, 74 and 167 ms while the entity count rose from 74 to 118; "other" 144 ms plus terrainSetup 49 ms on arriving in a new area; swap 93 ms; tick 27 ms; "other" 10 to 27 ms.
+- "other" was about half of every frame, which is why 0.1.1 splits it up.
+- 10 FPS with `fpsLimit` at 97 ms is Minecraft's limit for an unfocused window, not a problem.
 
 ## What ZakoOpt already covers (read 2026-11-30, commit 19c861f)
 
@@ -48,7 +57,7 @@ JAVA_HOME=~/.jdks/jdk-25.0.5.1+2/Contents/Home ./gradlew build --console=plain
 ```
 
 - Gradle must run on Java 25 (Loom 1.19.6 requires it). The mod itself is compiled for Java 21.
-- Output: `build/libs/overdrive-0.1.0.jar`.
+- Output: `build/libs/overdrive-<version>.jar`; the version is `mod_version` in `gradle.properties`.
 - `build` also runs the tests. `MixinApplyTest` loads the real game classes through Fabric Loader and checks that every hook is called from the game method it targets. Add a row there for each new mixin.
 - Versions: Minecraft 1.21.4, Yarn 1.21.4+build.8, Fabric Loader 0.16.14, Gradle 9.8.2.
 
@@ -63,20 +72,25 @@ JAVA_HOME=~/.jdks/jdk-25.0.5.1+2/Contents/Home ./gradlew build --console=plain
 
 ## Profiler sections
 
-Times are exclusive averages in ms per frame. Each log line ends with `gc=` (GC pause ms in the window) and `worst frame:` (the sections of the longest frame in ms, and the GC pause inside it).
+Times are exclusive averages in ms per frame. Each log line ends with `gc=` (GC pause ms in the window) and `worst frame:` (the sections of the longest frame in ms, the GC pause inside it, and the entity that took longest to draw in it when that is 1 ms or more).
 
 | Section | Hooked method |
 |---|---|
 | tick | `MinecraftClient.tick` |
+| packets | the `runTasks()` call in `MinecraftClient.render` (server packets and other queued work) |
 | terrainSetup | `WorldRenderer.setupTerrain`, `updateChunks` |
 | terrainDraw | `WorldRenderer.renderLayer` |
 | entities | `WorldRenderer.renderEntities` |
 | blockEntities | `WorldRenderer.renderBlockEntities` |
 | particles | `ParticleManager.renderParticles` |
 | bufferDraw | `RenderLayer.draw` (upload and draw of buffered geometry) |
+| hand | `GameRenderer.renderHand` |
 | hud | `InGameHud.render` |
+| screen | the `Screen.renderWithTooltip` call in `GameRenderer.render` (inventory, chat and other screens) |
+| blit | the `Framebuffer.draw` call in `MinecraftClient.render` |
 | swap | `Window.swapBuffers` (waiting on GPU or vsync) |
-| fpsLimit | `RenderSystem.limitDisplayFPS` |
+| events | `RenderSystem.pollEvents` (window and input events, runs inside swap) |
+| fpsLimit | the `RenderSystem.limitDisplayFPS` call in `MinecraftClient.render` |
 | other | everything else in the frame |
 
 ## Decisions and dead ends
@@ -86,4 +100,4 @@ Times are exclusive averages in ms per frame. Each log line ends with `gc=` (GC 
 - OpenGL calls stay on one thread; only the CPU work before them is moved to workers.
 - No parallel entity or particle building and no entity LOD: ZakoOpt already ships them for 1.21.4.
 - The game cannot be run on the Mac used for development: the agent's shell has no desktop session, so `./gradlew runClient` hangs in `glfwInit` (tried 2026-11-30; no Docker or sudo either). It does get as far as "Overdrive loaded, features on: profiler, overlay", so the mod loads in a real Fabric client. All in-game measuring has to happen on the gaming PC.
-- Published 2026-11-30: public repo https://github.com/Nomadvorga/overdrive (branch `master`), release `v0.1.0` carries `overdrive-0.1.0.jar`.
+- Published 2026-11-30: public repo https://github.com/Nomadvorga/overdrive (branch `master`), each version is a release there with its jar (`v0.1.0`, `v0.1.1`).
