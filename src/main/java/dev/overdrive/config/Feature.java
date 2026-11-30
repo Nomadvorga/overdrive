@@ -19,7 +19,9 @@ public enum Feature {
     /** The text form of a render layer is built once instead of on every request. */
     STRINGS("strings", true),
     /** The Java heap is brought to most of its full size in the background, instead of growing during play. */
-    HEAP("heap", true);
+    HEAP("heap", true),
+    /** Entities in the client's world get their brain without the AI tasks only a server runs. */
+    BRAINS("brains", true);
 
     public final String key;
     public final boolean defaultOn;

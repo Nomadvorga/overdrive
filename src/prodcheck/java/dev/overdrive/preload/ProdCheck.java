@@ -29,6 +29,7 @@ public final class ProdCheck implements ClientModInitializer {
             heap();
             preload();
             load();
+            brains();
         } catch (Throwable e) {
             say("FAILED: " + e);
             e.printStackTrace(System.out);
@@ -124,6 +125,73 @@ public final class ProdCheck implements ClientModInitializer {
             throw new IllegalStateException("preload did not finish: " + notes);
         }
         say("record file now has " + Files.readAllLines(file).size() + " lines");
+    }
+
+    /**
+     * The brains feature on the released game with every mod's changes applied: a villager, a piglin, an allay and a
+     * warden are built in a client world and in a world that is not one. The worlds are empty shells with only the
+     * two fields an entity's constructor reads. Names are the intermediary ones of 1.21.4.
+     */
+    private static void brains() throws Exception {
+        ClassLoader loader = ProdCheck.class.getClassLoader();
+        Class<?> worldClass = Class.forName("net.minecraft.class_1937", true, loader);
+        Class<?> clientWorldClass = Class.forName("net.minecraft.class_638", false, loader);
+        Class<?> entityType = Class.forName("net.minecraft.class_1299", true, loader);
+        Class<?> difficulty = Class.forName("net.minecraft.class_1267", true, loader);
+        Object properties = Class.forName("net.minecraft.class_638$class_5271", true, loader)
+                .getConstructor(difficulty, boolean.class, boolean.class)
+                .newInstance(difficulty.getField("field_5802").get(null), false, false);
+        java.lang.reflect.Field theUnsafe = sun.misc.Unsafe.class.getDeclaredField("theUnsafe");
+        theUnsafe.setAccessible(true);
+        sun.misc.Unsafe unsafe = (sun.misc.Unsafe) theUnsafe.get(null);
+        Object[] worlds = new Object[2];
+        for (int i = 0; i < 2; i++) {
+            worlds[i] = unsafe.allocateInstance(clientWorldClass);
+            unsafe.putBoolean(worlds[i], unsafe.objectFieldOffset(worldClass.getDeclaredField("field_9236")), i == 0);
+            unsafe.putObject(worlds[i], unsafe.objectFieldOffset(worldClass.getDeclaredField("field_9232")), properties);
+        }
+        Class<?> brainClass = Class.forName("net.minecraft.class_4095", true, loader);
+        java.lang.reflect.Field tasks = brainClass.getDeclaredField("field_18324");
+        tasks.setAccessible(true);
+        java.lang.reflect.Field memories = brainClass.getDeclaredField("field_18322");
+        memories.setAccessible(true);
+        java.lang.reflect.Method getBrain = Class.forName("net.minecraft.class_1309", true, loader).getMethod("method_18868");
+        String[][] entities = {
+            {"villager", "net.minecraft.class_1646", "field_6077", "0"},
+            {"piglin", "net.minecraft.class_4836", "field_22281", "0"},
+            {"allay", "net.minecraft.class_7298", "field_38384", "0"},
+            {"warden", "net.minecraft.class_7260", "field_38095", "some"},
+        };
+        for (String[] entity : entities) {
+            java.lang.reflect.Constructor<?> create = Class.forName(entity[1], true, loader).getConstructor(entityType, worldClass);
+            Object type = entityType.getField(entity[2]).get(null);
+            Object inClient = getBrain.invoke(create.newInstance(type, worlds[0]));
+            Object inOther = getBrain.invoke(create.newInstance(type, worlds[1]));
+            int clientTasks = ((java.util.Map<?, ?>) tasks.get(inClient)).size();
+            int otherTasks = ((java.util.Map<?, ?>) tasks.get(inOther)).size();
+            boolean sameMemories = ((java.util.Map<?, ?>) memories.get(inClient)).keySet()
+                    .equals(((java.util.Map<?, ?>) memories.get(inOther)).keySet());
+            say(entity[0] + ": " + clientTasks + " task groups in a client world, " + otherTasks + " otherwise, "
+                    + ((java.util.Map<?, ?>) memories.get(inClient)).size() + " memories, "
+                    + (sameMemories ? "the same ones" : "DIFFERENT ones") + " (" + inClient.getClass().getName() + ")");
+            if (otherTasks == 0 || !sameMemories || (clientTasks == 0) != entity[3].equals("0")) {
+                throw new IllegalStateException("brains: unexpected result for the " + entity[0]);
+            }
+        }
+        long start = System.nanoTime();
+        java.lang.reflect.Constructor<?> villager = Class.forName("net.minecraft.class_1646", true, loader)
+                .getConstructor(entityType, worldClass);
+        Object villagerType = entityType.getField("field_6077").get(null);
+        for (int i = 0; i < 100; i++) {
+            villager.newInstance(villagerType, worlds[1]);
+        }
+        long withTasks = System.nanoTime() - start;
+        start = System.nanoTime();
+        for (int i = 0; i < 100; i++) {
+            villager.newInstance(villagerType, worlds[0]);
+        }
+        say(String.format("100 villagers, code not warmed up: %.1f ms with tasks, then %.1f ms without",
+                withTasks / 1e6, (System.nanoTime() - start) / 1e6));
     }
 
     /** Loads the classes named in {@code -Doverdrive.prodcheck.load=a.B,c.D}, so that their mixins apply. */

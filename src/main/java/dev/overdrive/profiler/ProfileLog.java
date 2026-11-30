@@ -1,5 +1,6 @@
 package dev.overdrive.profiler;
 
+import dev.overdrive.brains.ClientBrains;
 import dev.overdrive.compat.HelperIdle;
 import dev.overdrive.preload.Preloader;
 import dev.overdrive.smooth.PacketBudget;
@@ -36,6 +37,7 @@ final class ProfileLog {
     private static BufferedWriter summaryOut;
     private static final Summary summary = new Summary();
     private static boolean helpersNoted;
+    private static boolean brainsNoted;
     /** False until the header is written; notes that come earlier wait in {@link #early}. */
     private static boolean open;
     private static final List<String> early = new ArrayList<>();
@@ -165,6 +167,12 @@ final class ProfileLog {
                 if (!helpersNoted && HelperIdle.used()) {
                     helpersNoted = true;
                     String note = time + " helpers: ZakoOpt's helper threads are patched, they leave their core when idle";
+                    line(note);
+                    summaryLine(note);
+                }
+                if (!brainsNoted && ClientBrains.used()) {
+                    brainsNoted = true;
+                    String note = time + " brains: villagers and other entities with an AI get it without tasks in this world";
                     line(note);
                     summaryLine(note);
                 }

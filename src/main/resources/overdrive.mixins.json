@@ -5,6 +5,7 @@
   "compatibilityLevel": "JAVA_21",
   "plugin": "dev.overdrive.mixin.OverdriveMixinPlugin",
   "client": [
+    "brains.LivingEntityBrainMixin",
     "helpers.ZakoOptStreamMixin",
     "noyield.MinecraftClientYieldMixin",
     "overlay.InGameHudOverlayMixin",
