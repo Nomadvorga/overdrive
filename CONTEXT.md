@@ -12,10 +12,11 @@ How it got here: the first plan was to move entity, particle and tick work from 
 
 ## Where things stand (read this first)
 
-1. Done: profiler and spike sampler, released as 0.2.0. No optimization code exists in the mod yet.
+1. Done: profiler and spike sampler, released as 0.2.1. No optimization code exists in the mod yet.
 2. Done on the target PC: ZGC is on, GC pauses are gone, steady play is smooth.
 3. Third log arrived (0.2.0, see "Third log"), but the paste was cut after the first 2 seconds in the world, which only show a cold start. Waiting on the owner: the whole `logs/overdrive-profile.log` as a file.
-4. Next: 0.2.1 of the profiler (first-frame sampling is fixed in the source, spike blocks still need compact grouping), then name the code behind each hitch listed under "Second log" and fix them one at a time as switchable features (step 6).
+4. Done: 0.2.1 of the profiler (samples the frame that enters a world; spike blocks are a pruned call tree). Ask for a 0.2.1 log as well, since only it shows the world-entering frame.
+   Next: name the code behind each hitch listed under "Second log" and fix them one at a time as switchable features (step 6).
 5. Can be done any time without a log: the exact FPS limiter (step 7), useful once the owner caps FPS.
 
 ## Target PC and its settings
@@ -47,14 +48,15 @@ How it got here: the first plan was to move entity, particle and tick work from 
 | 2. Frame profiler (overlay + log file) | Done, ran on the gaming PC (0.1.0) |
 | 2b. Spike attribution: per window, what the longest frame was spent on, plus GC pauses | Done, ran on the gaming PC (0.1.0) |
 | 2c. Finer attribution (0.1.1): sections packets, hand, screen, blit, events; slowest entity of the longest frame; GC collector and JVM arguments in the log header; on-screen warning when a pausing collector freezes the game | Done, ran on the gaming PC (0.1.1) |
-| 2d. Spike sampler (0.2.0): a second thread records the section and call stack of the render thread while a frame runs long; frames of 15 ms or more get a `spike` block in the log | Done, not yet run in a real game |
+| 2d. Spike sampler (0.2.0): a second thread records the section and call stack of the render thread while a frame runs long; frames of 15 ms or more get a `spike` block in the log | Done, ran on the gaming PC (0.2.0) |
+| 2e. Sampler 0.2.1: world-entering frame sampled, spike blocks as a pruned call tree, log decoder script | Done, not yet run in a real game |
 | 3. Parallel entity vertex building | Dropped: ZakoOpt already does it on 1.21.4 (see below) |
 | 4. Parallel particles | Dropped: ZakoOpt already does it on 1.21.4 |
 | 5. Lower update rate for far entities | Dropped: ZakoOpt has entity, player and item LOD plus animation freeze |
 | 6. Spike removal for the hitches left after ZGC (see "Second log") | Next, needs a 0.2.0 log with `spike` blocks |
 | 7. Exact FPS limiter (even frame times when an FPS cap is set; vanilla's limiter drifts and jitters) | Next, does not need the log |
 
-Reading a 0.2.0 log: Minecraft's own classes appear under intermediary names (`class_761.method_22710`) because the game is not deobfuscated on the target PC. Translate them with the Yarn mappings in `~/.gradle/caches/fabric-loom/1.21.4/` (`net.fabricmc.yarn.1_21_4.1.21.4+build.8-v2`) before drawing conclusions. Mod classes keep their real names, and handlers merged in by other mods carry the mod id in the method name.
+Reading a 0.2.0 log: Minecraft's own classes appear under intermediary names (`class_761.method_22710`) because the game is not deobfuscated on the target PC. Translate them with `tools/decode-log.py` (it reads the Yarn mappings in `~/.gradle/caches/fabric-loom/1.21.4/`) before drawing conclusions. Mod classes keep their real names, and handlers merged in by other mods carry the mod id in the method name.
 
 Notes for step 7 (exact FPS limiter): vanilla `RenderSystem.limitDisplayFPS` stores the actual wake-up time as the start of the next interval, so every oversleep adds up, and it waits with `glfwWaitEventsTimeout`, which is only millisecond-accurate on Windows. Plan: keep a deadline schedule (next = previous deadline + interval, reset when more than one interval behind), wait coarsely with `glfwWaitEventsTimeout`, then spin for the last millisecond or so. Feature key `pacing`. The profiler already measures the limiter at its call site, so replacing the method does not break the `fpsLimit` section.
 
@@ -86,7 +88,7 @@ Notes for step 7 (exact FPS limiter): vanilla `RenderSystem.limitDisplayFPS` sto
 - These frames are a cold start, not a steady cost: samples sit in class loading on the render thread (`KnotClassDelegate.loadClass`, mixin transform, `defineClass`, jar reads), in lambda and string-concat linking (`InnerClassLambdaMetafactory`, `StringConcatFactory`), and in trivial methods (`Float.intBitsToFloat`, `Matrix4f.scale`), which means not yet compiled code. Entities cost 8 to 15 ms for 20 entities, nearly all in `ItemEntityRenderer.renderStack` -> Sodium `BakedModelEncoder.writeQuadVertices`; whether that stays after warm-up is unknown until the rest of the log arrives.
 - First tick 58 ms: `ClientWorld.randomBlockDisplayTick` -> ZakoOpt `AmbientBiomes.biome` -> `BiomeAccess.getBiome` (ZakoOpt's biome cache filling), 9 of 46 samples; 37 samples were not listed.
 - terrainSetup: Nvidium uploads (`SectionManager.uploadChunkBuildResult`, sparse buffer commit), Sodium translucent sort triggers, `createRebuildTask` copying ScalableLux light arrays. "other": Sodium's console text (a Sodium message was on screen), Iris translucency ordering, ScalableLux light updates, `getEntitiesToRender`.
-- Two faults of the 0.2.0 sampler showed up: the 316 ms frame had no spike block, because the frame that enters a world starts on a menu and menu frames were not sampled (fixed in the source, test added); and grouping by the whole 10-deep stack splits samples into "1x" lines and hides most under "elsewhere" (to do: group by section and the code that owns the time, mark class loading, shorter lines so a paste is not cut).
+- Two faults of the 0.2.0 sampler showed up: the 316 ms frame had no spike block, because the frame that enters a world starts on a menu and menu frames were not sampled and grouping by the whole 10-deep stack split samples into "1x" lines and hid most under "elsewhere". Both are fixed in 0.2.1.
 
 ## What ZakoOpt already covers (read 2026-11-30, commit 19c861f)
 
@@ -121,7 +123,9 @@ JAVA_HOME=~/.jdks/jdk-25.0.5.1+2/Contents/Home ./gradlew build --console=plain
 
 Times are exclusive averages in ms per frame. Each log line ends with `gc=` (GC pause ms in the window) and `worst frame:` (the sections of the longest frame in ms, the GC pause inside it, and the entity that took longest to draw in it when that is 1 ms or more).
 
-Every frame of 15 ms or more (not counting the FPS limiter) is followed by a `spike` block: the frame's sections, then up to four lines of `count x section: innermost call < caller < ...` (ten calls deep), taken every 2 ms from the 8th ms of the frame on.
+Every frame of 15 ms or more (not counting the FPS limiter) is followed by a `spike` block: the frame's sections, then up to eight lines of `samples x section: innermost call < caller < ...`, taken every 1 ms from the 5th ms of the frame on (the frame that enters a world included, although it starts on a menu). The lines are a pruned call tree per section: each names the deepest call that still holds at least 80% of its samples, and indented lines split the line above (parts with at least 20% of the section's samples, two levels deep). `[class loading]` and `[lambda linking]` stand for everything inside the class loader or call-site linker, so the next name is the code that triggered it. Only the first name of a line has its package.
+
+`tools/decode-log.py <log>` prints a log with the intermediary names replaced by Yarn names.
 
 | Section | Hooked method |
 |---|---|

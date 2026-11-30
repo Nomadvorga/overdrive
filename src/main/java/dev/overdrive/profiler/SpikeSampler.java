@@ -1,6 +1,7 @@
 package dev.overdrive.profiler;
 
 import java.util.ArrayList;
+import java.util.EnumMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -13,11 +14,14 @@ import java.util.Map;
 final class SpikeSampler {
     /** Frames at least this long, not counting the FPS limiter, are written to the log. */
     static final long REPORT_NANOS = 15_000_000L;
-    private static final long ARM_NANOS = 8_000_000L;
-    private static final long INTERVAL_MILLIS = 2;
-    private static final int MAX_SAMPLES = 128;
-    private static final int DEPTH = 10;
-    private static final int MAX_STACKS = 4;
+    private static final long ARM_NANOS = 5_000_000L;
+    private static final long INTERVAL_MILLIS = 1;
+    private static final int MAX_SAMPLES = 256;
+    private static final int MAX_LINES = 8;
+    private static final int MAX_DEPTH = 2;
+    private static final int MAX_PARTS = 3;
+    private static final int MIN_CALLS = 3;
+    private static final int MAX_CALLS = 6;
 
     record Sample(Section section, StackTraceElement[] stack) {
     }
@@ -104,34 +108,125 @@ final class SpikeSampler {
     }
 
     /**
-     * The most common places the samples were taken in, most common first: the section, then the innermost
-     * {@link #DEPTH} calls with the innermost on the left.
+     * Where the samples were taken, as a pruned call tree per section, biggest section first. Each line names the
+     * deepest call that still holds most of its samples, innermost call on the left; indented lines split the
+     * line above them.
      */
     static List<String> describe(List<Sample> samples) {
-        Map<String, Integer> counts = new LinkedHashMap<>();
+        Map<Section, Node> roots = new EnumMap<>(Section.class);
         for (Sample sample : samples) {
-            StringBuilder key = new StringBuilder(sample.section().label).append(": ");
-            for (int i = 0; i < Math.min(DEPTH, sample.stack().length); i++) {
-                StackTraceElement call = sample.stack()[i];
-                String owner = call.getClassName();
-                key.append(i == 0 ? "" : " < ")
-                        .append(owner.startsWith("net.minecraft.") ? owner.substring("net.minecraft.".length()) : owner)
-                        .append('.').append(call.getMethodName());
+            Node node = roots.computeIfAbsent(sample.section(), section -> new Node(null, null));
+            node.count++;
+            StackTraceElement[] stack = sample.stack();
+            for (int i = stack.length - 1; i >= 0; i--) {
+                String machinery = machinery(stack[i]);
+                node = node.child(machinery != null ? machinery : stack[i].getClassName() + "." + stack[i].getMethodName());
+                node.count++;
+                // What the class loader does inside is the same every time; who made it load is what matters.
+                if (machinery != null) {
+                    break;
+                }
             }
-            counts.merge(key.toString(), 1, Integer::sum);
         }
-        List<Map.Entry<String, Integer>> order = new ArrayList<>(counts.entrySet());
-        order.sort((a, b) -> b.getValue() - a.getValue());
+        List<Map.Entry<Section, Node>> order = new ArrayList<>(roots.entrySet());
+        order.sort((a, b) -> b.getValue().count - a.getValue().count);
 
         List<String> lines = new ArrayList<>();
-        int listed = 0;
-        for (Map.Entry<String, Integer> entry : order.subList(0, Math.min(MAX_STACKS, order.size()))) {
-            lines.add("  " + entry.getValue() + "x " + entry.getKey());
-            listed += entry.getValue();
+        int unlisted = 0;
+        for (Map.Entry<Section, Node> entry : order) {
+            Node root = entry.getValue();
+            if (lines.size() >= MAX_LINES) {
+                unlisted += root.count;
+                continue;
+            }
+            list(root, root, entry.getKey().label + ": ", Math.max(2, (root.count + 4) / 5), 0, lines);
         }
-        if (listed < samples.size()) {
-            lines.add("  " + (samples.size() - listed) + "x elsewhere");
+        if (unlisted > 0) {
+            lines.add("  " + unlisted + "x elsewhere");
         }
         return lines;
+    }
+
+    private static void list(Node from, Node above, String head, int floor, int depth, List<String> lines) {
+        Node node = from;
+        for (Node next = node.biggest(); next != null && next.count * 5 >= node.count * 4; next = node.biggest()) {
+            node = next;
+        }
+        StringBuilder text = new StringBuilder("  ".repeat(depth + 1)).append(node.count).append("x ").append(head);
+        int named = 0;
+        boolean ownCode = false;
+        for (Node call = node; call != above && call.frame != null && named < MAX_CALLS && (named < MIN_CALLS || !ownCode);
+                call = call.parent) {
+            if (call.frame.contains("mixinextras$")) {
+                continue;
+            }
+            text.append(named == 0 ? "" : " < ").append(named == 0 ? shortPackage(call.frame) : simple(call.frame));
+            ownCode |= !library(call.frame);
+            named++;
+        }
+        lines.add(text.toString());
+        if (depth == MAX_DEPTH) {
+            return;
+        }
+        List<Node> parts = new ArrayList<>(node.children.values());
+        parts.sort((a, b) -> b.count - a.count);
+        for (Node part : parts.subList(0, Math.min(MAX_PARTS, parts.size()))) {
+            if (part.count >= floor && lines.size() < MAX_LINES) {
+                list(part, node, "", floor, depth + 1, lines);
+            }
+        }
+    }
+
+    private static String machinery(StackTraceElement call) {
+        String owner = call.getClassName();
+        if (owner.equals("java.lang.ClassLoader") || owner.startsWith("net.fabricmc.loader.impl.launch.knot.KnotClass")) {
+            return "[class loading]";
+        }
+        if (owner.equals("java.lang.invoke.MethodHandleNatives") && call.getMethodName().startsWith("link")) {
+            return "[lambda linking]";
+        }
+        return null;
+    }
+
+    private static boolean library(String frame) {
+        return frame.startsWith("[") || frame.startsWith("java.") || frame.startsWith("jdk.") || frame.startsWith("sun.")
+                || frame.startsWith("org.lwjgl.") || frame.startsWith("org.joml.") || frame.startsWith("it.unimi.dsi.")
+                || frame.startsWith("com.google.common.") || frame.startsWith("org.objectweb.asm.");
+    }
+
+    private static String shortPackage(String frame) {
+        return frame.startsWith("net.minecraft.") ? frame.substring("net.minecraft.".length()) : frame;
+    }
+
+    /** {@code a.b.Outer$Inner.method} as {@code Outer$Inner.method}. */
+    private static String simple(String frame) {
+        int method = frame.lastIndexOf('.');
+        return frame.substring(frame.lastIndexOf('.', method - 1) + 1);
+    }
+
+    private static final class Node {
+        final String frame;
+        final Node parent;
+        final Map<String, Node> children = new LinkedHashMap<>();
+        int count;
+
+        Node(String frame, Node parent) {
+            this.frame = frame;
+            this.parent = parent;
+        }
+
+        Node child(String frame) {
+            return children.computeIfAbsent(frame, name -> new Node(name, this));
+        }
+
+        Node biggest() {
+            Node biggest = null;
+            for (Node child : children.values()) {
+                if (biggest == null || child.count > biggest.count) {
+                    biggest = child;
+                }
+            }
+            return biggest;
+        }
     }
 }

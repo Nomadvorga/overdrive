@@ -53,7 +53,7 @@ class FrameProfilerTest {
             spike++;
         }
         assertTrue(lines.get(spike + 1).matches("  \\d+x entities: java\\.lang\\.Thread\\.sleep.*"
-                + " < dev\\.overdrive\\.profiler\\.FrameProfilerTest\\.publishesTheLongestFrameWithItsSlowestEntity.*"),
+                + " < FrameProfilerTest\\.publishesTheLongestFrameWithItsSlowestEntity"),
                 lines.get(spike + 1));
     }
 

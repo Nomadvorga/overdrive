@@ -55,7 +55,7 @@ final class ProfileLog {
                         .collect(Collectors.joining(", ")));
                 line("times are average ms per frame, exclusive; one line per 2 s while in a world");
                 line("a 'spike' line follows every frame of 15 ms or more: its sections, then the code it was seen in"
-                        + " (count, section, innermost call first)");
+                        + " (samples, section, innermost call first; indented lines split the line above)");
             } catch (IOException | RuntimeException e) {
                 System.err.println("[Overdrive] profile log disabled: " + e);
                 out = null;
