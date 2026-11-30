@@ -132,6 +132,26 @@ class SpikeSamplerTest {
     }
 
     @Test
+    void printsAProfileOfManyFramesAsShares() {
+        SpikeSampler.Profile profile = new SpikeSampler.Profile();
+        for (int i = 0; i < 120; i++) {
+            profile.add(Section.OTHER, sample(Section.OTHER, i < 90 ? "a.Sky.draw" : "a.Fog.draw", "a.Game.render").stack());
+        }
+        for (int i = 0; i < 79; i++) {
+            profile.add(Section.SWAP, sample(Section.SWAP, "org.lwjgl.glfw.GLFW.glfwSwapBuffers", "a.Window.swap").stack());
+        }
+        profile.add(Section.HUD, sample(Section.HUD, "a.Hud.draw").stack());
+
+        assertEquals(200, profile.count());
+        assertEquals(List.of(
+                "  60% other: a.Game.render",
+                "    45% a.Sky.draw",
+                "    15% a.Fog.draw",
+                "  40% swap: org.lwjgl.glfw.GLFW.glfwSwapBuffers < Window.swap",
+                "  1% elsewhere"), profile.shares(20));
+    }
+
+    @Test
     void stopsAfterEightLinesAndCountsTheRest() {
         List<SpikeSampler.Sample> samples = new ArrayList<>();
         for (int i = 0; i < 10; i++) {

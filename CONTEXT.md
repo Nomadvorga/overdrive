@@ -12,11 +12,12 @@ How it got here: the first plan was to move entity, particle and tick work from 
 
 ## Where things stand (read this first)
 
-1. Done: profiler and spike sampler, released as 0.2.2. No optimization code exists in the mod yet.
+1. Done: profiler and spike sampler, and since 0.3.0 the first two optimizations, `priority` and `noyield` (see "Optimizations"). Neither has run on the target PC yet.
 2. Done on the target PC: ZGC is on, GC pauses are gone.
 3. Fourth log (0.2.1, see "Fourth log") shows the main repeating hitch: 20 to 55 ms stalls inside the entity pass during which the render thread could not be sampled. Prime suspect: ZakoOpt's "Multithreaded models" helpers, which busy-wait. Not proven.
-4. Waiting on the owner: (a) the same place played with ZakoOpt's "Multithreaded models" off, (b) a 0.2.2 log, whose `stalled` lines say how long the render thread was out of reach and which threads were runnable. The owner pastes logs into chat and they get cut at roughly 60 to 80 KB; ask for the file itself.
-   Next after that: fix or report what the answer points at; then the one-off hitches (world entry, first chat open).
+4. The owner asked (2026-11-30) for "very very" CPU and GPU optimization, +50% FPS everywhere, and does not want more measuring rounds. Told him again: not attainable everywhere on top of his mod set (steady play is already 430 to 520 FPS with no hot spot except unattributed "other", about 40%); the big loss is the entity-pass stalls, which is where +50% and more is possible.
+   Waiting on the owner: a 0.3.0 log. It answers three things at once: whether `priority` + `noyield` removed the stalls (`stalled` lines, entity spikes), whether ZakoOpt's helpers are the runnable threads, and what "other" consists of (`profile` blocks). He pastes logs into chat and they get cut at roughly 60 to 80 KB; ask for the file itself.
+   Next after that: if stalls remain, cap or park ZakoOpt's helpers (a mixin into `zako.opt.particle.Workers`, or an upstream issue); then optimize the biggest items of the `profile` block; then the one-off hitches (world entry, first chat open).
 5. Can be done any time without a log: the exact FPS limiter (step 7), useful once the owner caps FPS.
 
 ## Target PC and its settings
@@ -51,10 +52,11 @@ How it got here: the first plan was to move entity, particle and tick work from 
 | 2d. Spike sampler (0.2.0): a second thread records the section and call stack of the render thread while a frame runs long; frames of 15 ms or more get a `spike` block in the log | Done, ran on the gaming PC (0.2.0) |
 | 2e. Sampler 0.2.1: world-entering frame sampled, spike blocks as a pruned call tree, log decoder script | Done, ran on the gaming PC (0.2.1) |
 | 2f. Sampler 0.2.2: `stalled` lines (render thread out of reach, sampler late, runnable threads), every long frame reported even without samples, sampler thread at highest priority | Done, not yet run in a real game |
+| 2g. Steady profile (0.3.0): one look in five (about 200 a second) goes into a call tree of all frames; a `profile` block every 30 s gives shares of the render thread's time | Done, not yet run in a real game |
 | 3. Parallel entity vertex building | Dropped: ZakoOpt already does it on 1.21.4 (see below) |
 | 4. Parallel particles | Dropped: ZakoOpt already does it on 1.21.4 |
 | 5. Lower update rate for far entities | Dropped: ZakoOpt has entity, player and item LOD plus animation freeze |
-| 6. Spike removal for the hitches left after ZGC (see "Second log") | Next, needs a 0.2.0 log with `spike` blocks |
+| 6. Spike removal for the hitches left after ZGC (see "Second log", "Fourth log") | Started in 0.3.0: `priority`, `noyield`; effect not yet measured |
 | 7. Exact FPS limiter (even frame times when an FPS cap is set; vanilla's limiter drifts and jitters) | Next, does not need the log |
 
 Reading a 0.2.0 log: Minecraft's own classes appear under intermediary names (`class_761.method_22710`) because the game is not deobfuscated on the target PC. Translate them with `tools/decode-log.py` (it reads the Yarn mappings in `~/.gradle/caches/fabric-loom/1.21.4/`) before drawing conclusions. Mod classes keep their real names, and handlers merged in by other mods carry the mod id in the method name.
@@ -105,6 +107,15 @@ Notes for step 7 (exact FPS limiter): vanilla `RenderSystem.limitDisplayFPS` sto
   - 48 ms first chat open (`ChatScreen.<clinit>`, ChatPatches `ContextMenu`), 23 ms sending a command (fly-speed mod).
 - Sampler fault found: going down the call tree kept 80% per step, which compounds, so `67x` was shown for a section with about 140 samples. Fixed in 0.2.2 (80% of the starting count).
 
+## Optimizations (features that change the game, each with its own line in `config/overdrive.properties`)
+
+| Feature | Since | What it does | Why |
+|---|---|---|---|
+| `priority` | 0.3.0 | `Overdrive.onInitializeClient` sets the render thread to `Thread.MAX_PRIORITY` (Windows: THREAD_PRIORITY_HIGHEST; the JVM honours Java priorities on Windows by default) | Fourth log: stalls of one or two Windows time slices in the entity pass while ZakoOpt's 8 helpers busy-wait. A higher-priority render thread takes a core from a normal-priority thread at once instead of queueing. Does not help if the render thread is waiting for a helper that lost its core. |
+| `noyield` | 0.3.0 | `mixin/noyield/MinecraftClientYieldMixin` redirects the `Thread.yield()` call in `MinecraftClient.render` to nothing | Vanilla offers its core to any waiting thread after every frame; `Thread.yield` showed up in the "other" samples of several spikes. |
+
+Effect of both is not measured yet; the 0.3.0 log will show it.
+
 ## What ZakoOpt already covers (read 2026-11-30, commit 19c861f)
 
 ZakoOpt (https://github.com/3ako/ZakoOpt, LGPL-3.0) is installed on the target PC. On 1.21.4 it already has:
@@ -139,6 +150,8 @@ JAVA_HOME=~/.jdks/jdk-25.0.5.1+2/Contents/Home ./gradlew build --console=plain
 Times are exclusive averages in ms per frame. Each log line ends with `gc=` (GC pause ms in the window) and `worst frame:` (the sections of the longest frame in ms, the GC pause inside it, and the entity that took longest to draw in it when that is 1 ms or more).
 
 Every frame of 15 ms or more (not counting the FPS limiter) is followed by a `spike` block: the frame's sections, then up to eight lines of `samples x section: innermost call < caller < ...`, taken every 1 ms from the 5th ms of the frame on (the frame that enters a world included, although it starts on a menu). The lines are a pruned call tree per section: each names the deepest call that still holds at least 80% of its samples, and indented lines split the line above (parts with at least 20% of the section's samples, two levels deep). `[class loading]` and `[lambda linking]` stand for everything inside the class loader or call-site linker, so the next name is the code that triggered it. Only the first name of a line has its package. A `stalled` line follows the spike line when the render thread took 3 ms or more to hand over its stack or the sampler woke 3 ms or more late: a thread only hands over its stack while it runs Java code, so a long wait means it was not running or was inside the JVM (class loading, memory); the line also lists the other runnable threads by name without their number.
+
+Every 30 s in a world a `profile` block follows: the same kind of call tree for all frames together (one look in five is kept for it, long frame or not), with shares of the render thread's time instead of counts, parts from 2.5%, up to 24 lines. This is what says where average FPS goes; spike blocks only cover long frames.
 
 `tools/decode-log.py <log>` prints a log with the intermediary names replaced by Yarn names.
 

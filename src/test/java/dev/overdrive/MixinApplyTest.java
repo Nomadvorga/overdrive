@@ -24,7 +24,8 @@ class MixinApplyTest {
     @ParameterizedTest
     @CsvSource(delimiter = '|', value = {
         "net.minecraft.client.MinecraftClient | render>frameStart tick>tickBegin tick>tickEnd"
-            + " render>packetsBegin render>packetsEnd render>blitBegin render>blitEnd render>limitBegin render>limitEnd",
+            + " render>packetsBegin render>packetsEnd render>blitBegin render>blitEnd render>limitBegin render>limitEnd"
+            + " render>keepCore",
         "net.minecraft.client.render.WorldRenderer | setupTerrain>terrainSetupBegin setupTerrain>terrainSetupEnd"
             + " updateChunks>terrainSetupBegin updateChunks>terrainSetupEnd"
             + " renderLayer>terrainDrawBegin renderLayer>terrainDrawEnd"

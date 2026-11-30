@@ -12,6 +12,7 @@ public final class FrameProfiler {
     private static final int OTHER = Section.OTHER.ordinal();
     private static final int FPS_LIMIT = Section.FPS_LIMIT.ordinal();
     private static final int MAX_FRAMES = 1 << 15;
+    private static final int PROFILE_WINDOWS = 15;
 
     private static Thread renderThread;
     private static final int[] stack = new int[64];
@@ -25,6 +26,7 @@ public final class FrameProfiler {
     private static final long[] sectionNanos = new long[SECTIONS.length];
     private static final long[] frameNanos = new long[MAX_FRAMES];
     private static int frames;
+    private static int windowsSinceProfile;
     private static int ticks;
     private static int tickFrames;
     private static long tickFrameNanos;
@@ -62,14 +64,14 @@ public final class FrameProfiler {
             reset(now, GcClock.pauseMillis());
             ProfileLog.start();
             SpikeSampler.watch(current);
-            SpikeSampler.frame(now, false);
+            SpikeSampler.frame(now, false, false);
             return;
         }
         if (!inWorld) {
             reset(now, GcClock.pauseMillis());
             latest = null;
             // Sampled although menus are not measured: the frame that enters a world starts on a menu.
-            SpikeSampler.frame(now, true);
+            SpikeSampler.frame(now, true, false);
             return;
         }
 
@@ -88,7 +90,7 @@ public final class FrameProfiler {
         if (busy >= SpikeSampler.REPORT_NANOS) {
             reportSpike(busy);
         }
-        SpikeSampler.frame(now, true);
+        SpikeSampler.frame(now, true, true);
         long gcNow = GcClock.pauseMillis();
         if (frame > worstNanos) {
             worstNanos = frame;
@@ -241,5 +243,9 @@ public final class FrameProfiler {
                 worstEntityNanos / 1e6);
         latest = snapshot;
         ProfileLog.write(snapshot);
+        if (++windowsSinceProfile == PROFILE_WINDOWS) {
+            windowsSinceProfile = 0;
+            ProfileLog.profile(SpikeSampler.takeSteady(), PROFILE_WINDOWS * WINDOW_NANOS / 1_000_000_000L);
+        }
     }
 }

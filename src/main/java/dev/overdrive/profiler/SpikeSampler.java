@@ -21,6 +21,8 @@ final class SpikeSampler {
     /** A wait for the render thread's stack, or a late wake-up of the sampler, is reported from this length on. */
     private static final long STALL_NANOS = 3_000_000L;
     private static final int MAX_BUSY = 5;
+    /** One look in this many goes into the steady profile whatever the frame's length: about 200 a second. */
+    private static final int STEADY_EVERY = 5;
     private static final int MAX_SAMPLES = 256;
     private static final int MAX_LINES = 8;
     private static final int MAX_DEPTH = 2;
@@ -55,6 +57,8 @@ final class SpikeSampler {
     private static volatile long frameStart;
     private static volatile int frameId;
     private static volatile Section section = Section.OTHER;
+    /** True while frames of a world are running: only those go into the steady profile. */
+    private static volatile boolean steadyOn;
 
     private static final Object LOCK = new Object();
     private static final List<Sample> samples = new ArrayList<>();
@@ -62,6 +66,7 @@ final class SpikeSampler {
     private static long waitedNanos;
     private static long lateNanos;
     private static int samplesFrame = -1;
+    private static Profile steady = new Profile();
 
     private SpikeSampler() {
     }
@@ -79,7 +84,8 @@ final class SpikeSampler {
     }
 
     /** Render thread, at every frame start. */
-    static void frame(long now, boolean measured) {
+    static void frame(long now, boolean measured, boolean inWorld) {
+        steadyOn = inWorld;
         frameStart = measured ? now : 0;
         frameId++;
         section = Section.OTHER;
@@ -106,6 +112,15 @@ final class SpikeSampler {
         }
     }
 
+    /** Render thread: the profile of all frames since the last call, long or short. */
+    static Profile takeSteady() {
+        synchronized (LOCK) {
+            Profile taken = steady;
+            steady = new Profile();
+            return taken;
+        }
+    }
+
     private static void forget() {
         samples.clear();
         busy.clear();
@@ -115,6 +130,7 @@ final class SpikeSampler {
 
     private static void run() {
         Map<String, Integer> runnable = new HashMap<>();
+        int tick = 0;
         while (true) {
             long slept = System.nanoTime();
             try {
@@ -127,16 +143,26 @@ final class SpikeSampler {
             long start = frameStart;
             int id = frameId;
             // The limiter only waits; a frame start that changed under us means the id may belong to another frame.
-            if (start == 0 || frameStart != start || section == Section.FPS_LIMIT || now - start < ARM_NANOS) {
+            boolean longFrame = now - start >= ARM_NANOS;
+            boolean steadyDue = steadyOn && ++tick % STEADY_EVERY == 0;
+            if (start == 0 || frameStart != start || section == Section.FPS_LIMIT || !longFrame && !steadyDue) {
                 continue;
             }
             Section in = section;
-            countRunnable(runnable);
+            if (longFrame) {
+                countRunnable(runnable);
+            }
             long asked = System.nanoTime();
             StackTraceElement[] stack = watched.getStackTrace();
             long waited = System.nanoTime() - asked;
             boolean sameFrame = frameId == id;
             synchronized (LOCK) {
+                if (steadyDue && sameFrame && stack.length > 0) {
+                    steady.add(in, stack);
+                }
+                if (!longFrame) {
+                    continue;
+                }
                 if (samplesFrame != id) {
                     forget();
                     samplesFrame = id;
@@ -194,15 +220,26 @@ final class SpikeSampler {
 
     /**
      * Where the samples were taken, as a pruned call tree per section, biggest section first. Each line names the
-     * deepest call that still holds at least 80% of the samples it started with, innermost call on the left; indented lines split the
-     * line above them.
+     * deepest call that still holds at least 80% of the samples it started with, innermost call on the left; indented
+     * lines split the line above them.
      */
     static List<String> describe(List<Sample> samples) {
-        Map<Section, Node> roots = new EnumMap<>(Section.class);
+        Profile profile = new Profile();
         for (Sample sample : samples) {
-            Node node = roots.computeIfAbsent(sample.section(), section -> new Node(null, null));
+            profile.add(sample.section(), sample.stack());
+        }
+        return profile.counts();
+    }
+
+    /** Call stacks gathered into one tree per section, so thousands of samples take no more room than a few. */
+    static final class Profile {
+        private final Map<Section, Node> roots = new EnumMap<>(Section.class);
+        private int count;
+
+        void add(Section section, StackTraceElement[] stack) {
+            count++;
+            Node node = roots.computeIfAbsent(section, key -> new Node(null, null));
             node.count++;
-            StackTraceElement[] stack = sample.stack();
             for (int i = stack.length - 1; i >= 0; i--) {
                 String machinery = machinery(stack[i]);
                 node = node.child(machinery != null ? machinery : stack[i].getClassName() + "." + stack[i].getMethodName());
@@ -213,51 +250,93 @@ final class SpikeSampler {
                 }
             }
         }
-        List<Map.Entry<Section, Node>> order = new ArrayList<>(roots.entrySet());
-        order.sort((a, b) -> b.getValue().count - a.getValue().count);
 
-        List<String> lines = new ArrayList<>();
-        int unlisted = 0;
-        for (Map.Entry<Section, Node> entry : order) {
-            Node root = entry.getValue();
-            if (lines.size() >= MAX_LINES) {
-                unlisted += root.count;
-                continue;
+        int count() {
+            return count;
+        }
+
+        /** For one long frame: sample counts, parts from 20% of their section. */
+        List<String> counts() {
+            return lines(false, MAX_LINES, MAX_DEPTH, MAX_PARTS);
+        }
+
+        /** For many frames: shares of all samples, parts from 2.5%, every section gets lines in proportion to its share. */
+        List<String> shares(int maxLines) {
+            return lines(true, maxLines, MAX_DEPTH + 1, MAX_PARTS + 1);
+        }
+
+        private List<String> lines(boolean shares, int maxLines, int maxDepth, int maxParts) {
+            List<Map.Entry<Section, Node>> order = new ArrayList<>(roots.entrySet());
+            order.sort((a, b) -> b.getValue().count - a.getValue().count);
+
+            Printer printer = new Printer(shares ? count : 0, maxDepth, maxParts);
+            int unlisted = 0;
+            for (Map.Entry<Section, Node> entry : order) {
+                Node root = entry.getValue();
+                if (printer.lines.size() >= maxLines || shares && root.count * 100 < count) {
+                    unlisted += root.count;
+                    continue;
+                }
+                printer.limit = shares ? printer.lines.size() + Math.max(1, maxLines * root.count / count) : maxLines;
+                int floor = Math.max(2, shares ? count / 40 : (root.count + 4) / 5);
+                printer.list(root, root, entry.getKey().label + ": ", floor, 0);
             }
-            list(root, root, entry.getKey().label + ": ", Math.max(2, (root.count + 4) / 5), 0, lines);
+            if (unlisted > 0) {
+                printer.lines.add("  " + printer.amount(unlisted) + "elsewhere");
+            }
+            return printer.lines;
         }
-        if (unlisted > 0) {
-            lines.add("  " + unlisted + "x elsewhere");
-        }
-        return lines;
     }
 
-    private static void list(Node from, Node above, String head, int floor, int depth, List<String> lines) {
-        Node node = from;
-        for (Node next = node.biggest(); next != null && next.count * 5 >= from.count * 4; next = node.biggest()) {
-            node = next;
+    private static final class Printer {
+        final List<String> lines = new ArrayList<>();
+        /** All samples when amounts are printed as shares, 0 when they are printed as counts. */
+        final int total;
+        final int maxDepth;
+        final int maxParts;
+        int limit;
+
+        Printer(int total, int maxDepth, int maxParts) {
+            this.total = total;
+            this.maxDepth = maxDepth;
+            this.maxParts = maxParts;
         }
-        StringBuilder text = new StringBuilder("  ".repeat(depth + 1)).append(node.count).append("x ").append(head);
-        int named = 0;
-        boolean ownCode = false;
-        for (Node call = node; call != above && call.frame != null && named < MAX_CALLS && (named < MIN_CALLS || !ownCode);
-                call = call.parent) {
-            if (call.frame.contains("mixinextras$")) {
-                continue;
+
+        String amount(int count) {
+            if (total == 0) {
+                return count + "x ";
             }
-            text.append(named == 0 ? "" : " < ").append(named == 0 ? shortPackage(call.frame) : simple(call.frame));
-            ownCode |= !library(call.frame);
-            named++;
+            long percent = Math.round(count * 100.0 / total);
+            return percent == 0 ? "<1% " : percent + "% ";
         }
-        lines.add(text.toString());
-        if (depth == MAX_DEPTH) {
-            return;
-        }
-        List<Node> parts = new ArrayList<>(node.children.values());
-        parts.sort((a, b) -> b.count - a.count);
-        for (Node part : parts.subList(0, Math.min(MAX_PARTS, parts.size()))) {
-            if (part.count >= floor && lines.size() < MAX_LINES) {
-                list(part, node, "", floor, depth + 1, lines);
+
+        void list(Node from, Node above, String head, int floor, int depth) {
+            Node node = from;
+            for (Node next = node.biggest(); next != null && next.count * 5 >= from.count * 4; next = node.biggest()) {
+                node = next;
+            }
+            StringBuilder text = new StringBuilder("  ".repeat(depth + 1)).append(amount(node.count)).append(head);
+            int named = 0;
+            boolean ownCode = false;
+            for (Node call = node; call != above && call.frame != null && named < MAX_CALLS && (named < MIN_CALLS || !ownCode);
+                    call = call.parent) {
+                if (call.frame.contains("mixinextras$")) {
+                    continue;
+                }
+                text.append(named == 0 ? "" : " < ").append(named == 0 ? shortPackage(call.frame) : simple(call.frame));
+                ownCode |= !library(call.frame);
+                named++;
+            }
+            lines.add(text.toString());
+            if (depth == maxDepth) {
+                return;
+            }
+            List<Node> parts = new ArrayList<>(node.children.values());
+            parts.sort((a, b) -> b.count - a.count);
+            for (Node part : parts.subList(0, Math.min(maxParts, parts.size()))) {
+                if (part.count >= floor && lines.size() < limit) {
+                    list(part, node, "", floor, depth + 1);
+                }
             }
         }
     }

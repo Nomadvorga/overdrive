@@ -23,6 +23,8 @@ final class ProfileLog {
         return thread;
     });
 
+    private static final int PROFILE_LINES = 24;
+
     private static BufferedWriter out;
 
     private ProfileLog() {
@@ -55,6 +57,7 @@ final class ProfileLog {
                 line("times are average ms per frame, exclusive; one line per 2 s while in a world");
                 line("a 'spike' line follows every frame of 15 ms or more: its sections, then the code it was seen in"
                         + " (samples, section, innermost call first; indented lines split the line above)");
+                line("a 'profile' block follows every 30 s in a world: the same, for all frames together, as shares of the time");
                 line("a 'stalled' line means the render thread could not be looked at for that long: it was not running,"
                         + " or was busy inside the JVM");
             } catch (IOException | RuntimeException e) {
@@ -86,6 +89,22 @@ final class ProfileLog {
                     line(spike.stall());
                 }
                 for (String place : SpikeSampler.describe(spike.samples())) {
+                    line(place);
+                }
+            } catch (IOException e) {
+                out = null;
+            }
+        });
+    }
+
+    /** Where the render thread's time went in all frames of the last stretch of play. */
+    static void profile(SpikeSampler.Profile profile, long seconds) {
+        String time = LocalTime.now().format(TIME);
+        WRITER.execute(() -> {
+            try {
+                line(String.format(Locale.ROOT, "%s profile of %d s in a world, %d samples (shares of the render thread's time):",
+                        time, seconds, profile.count()));
+                for (String place : profile.shares(PROFILE_LINES)) {
                     line(place);
                 }
             } catch (IOException e) {

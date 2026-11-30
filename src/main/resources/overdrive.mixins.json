@@ -5,6 +5,7 @@
   "compatibilityLevel": "JAVA_21",
   "plugin": "dev.overdrive.mixin.OverdriveMixinPlugin",
   "client": [
+    "noyield.MinecraftClientYieldMixin",
     "overlay.InGameHudOverlayMixin",
     "profiler.GameRendererMixin",
     "profiler.InGameHudMixin",

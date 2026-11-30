@@ -2,7 +2,13 @@
 
 Client-side performance mod for Minecraft 1.21.4 on Fabric. It needs only Fabric Loader, not Fabric API.
 
-Current state: a frame profiler. It shows where each frame's time goes and what the longest frame was spent on, in an on-screen box and in `logs/overdrive-profile.log`. The optimizations built on those numbers come next; see [CONTEXT.md](CONTEXT.md) for the plan and status.
+Current state:
+
+- `priority`: the render thread runs at the highest priority, so busy helper threads of other mods cannot push it off its core.
+- `noyield`: the game no longer gives its core away after every frame.
+- A frame profiler: it shows where each frame's time goes, in an on-screen box and in `logs/overdrive-profile.log`, names the code behind every long frame and prints a profile of all frames every 30 seconds.
+
+See [CONTEXT.md](CONTEXT.md) for the plan, the measurements and the status.
 
 ## Install
 
