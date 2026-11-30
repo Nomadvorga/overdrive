@@ -14,8 +14,8 @@ How it got here: the first plan was to move entity, particle and tick work from 
 
 1. Done: profiler and spike sampler, released as 0.2.0. No optimization code exists in the mod yet.
 2. Done on the target PC: ZGC is on, GC pauses are gone, steady play is smooth.
-3. Waiting on the owner: a log taken with 0.2.0 that contains `spike` blocks.
-4. Next: read those blocks, name the code behind each hitch listed under "Second log", and fix them one at a time as switchable features (step 6).
+3. Third log arrived (0.2.0, see "Third log"), but the paste was cut after the first 2 seconds in the world, which only show a cold start. Waiting on the owner: the whole `logs/overdrive-profile.log` as a file.
+4. Next: 0.2.1 of the profiler (first-frame sampling is fixed in the source, spike blocks still need compact grouping), then name the code behind each hitch listed under "Second log" and fix them one at a time as switchable features (step 6).
 5. Can be done any time without a log: the exact FPS limiter (step 7), useful once the owner caps FPS.
 
 ## Target PC and its settings
@@ -79,6 +79,14 @@ Notes for step 7 (exact FPS limiter): vanilla `RenderSystem.limitDisplayFPS` sto
   - small ones: particles 7 to 12 ms, terrainSetup 9 to 14 ms.
 - Section names cannot say which code or mod is behind "other", packets or tick, hence the spike sampler in 0.2.0.
 - He plays on servers with lobby hopping (Noxesium is installed), so world changes are frequent.
+
+## Third log (2026-11-30, 0.2.0, ZGC on; only 17:16:41 to 17:16:43 arrived, the paste was cut)
+
+- It covers the first 2 seconds after the first world join of the session: 69 FPS, longest frame 316 ms ("other" 256 ms), about 35 frames of 15 to 123 ms.
+- These frames are a cold start, not a steady cost: samples sit in class loading on the render thread (`KnotClassDelegate.loadClass`, mixin transform, `defineClass`, jar reads), in lambda and string-concat linking (`InnerClassLambdaMetafactory`, `StringConcatFactory`), and in trivial methods (`Float.intBitsToFloat`, `Matrix4f.scale`), which means not yet compiled code. Entities cost 8 to 15 ms for 20 entities, nearly all in `ItemEntityRenderer.renderStack` -> Sodium `BakedModelEncoder.writeQuadVertices`; whether that stays after warm-up is unknown until the rest of the log arrives.
+- First tick 58 ms: `ClientWorld.randomBlockDisplayTick` -> ZakoOpt `AmbientBiomes.biome` -> `BiomeAccess.getBiome` (ZakoOpt's biome cache filling), 9 of 46 samples; 37 samples were not listed.
+- terrainSetup: Nvidium uploads (`SectionManager.uploadChunkBuildResult`, sparse buffer commit), Sodium translucent sort triggers, `createRebuildTask` copying ScalableLux light arrays. "other": Sodium's console text (a Sodium message was on screen), Iris translucency ordering, ScalableLux light updates, `getEntitiesToRender`.
+- Two faults of the 0.2.0 sampler showed up: the 316 ms frame had no spike block, because the frame that enters a world starts on a menu and menu frames were not sampled (fixed in the source, test added); and grouping by the whole 10-deep stack splits samples into "1x" lines and hides most under "elsewhere" (to do: group by section and the code that owns the time, mark class loading, shorter lines so a paste is not cut).
 
 ## What ZakoOpt already covers (read 2026-11-30, commit 19c861f)
 

@@ -69,7 +69,8 @@ public final class FrameProfiler {
         if (!inWorld) {
             reset(now, GcClock.pauseMillis());
             latest = null;
-            SpikeSampler.frame(now, false);
+            // Sampled although menus are not measured: the frame that enters a world starts on a menu.
+            SpikeSampler.frame(now, true);
             return;
         }
 

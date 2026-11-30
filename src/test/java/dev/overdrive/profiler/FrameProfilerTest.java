@@ -14,6 +14,7 @@ class FrameProfilerTest {
     /** Plays frames for a little over one measuring window, with one long frame that draws a slow entity. */
     @Test
     void publishesTheLongestFrameWithItsSlowestEntity() throws Exception {
+        FrameProfiler.frameStart(false);
         FrameProfiler.frameStart(true);
         long end = System.nanoTime() + 2_200_000_000L;
         for (int frame = 0; System.nanoTime() < end; frame++) {
@@ -48,12 +49,36 @@ class FrameProfilerTest {
         assertTrue(lines.getLast().contains("slowest entity player"), lines.getLast());
 
         int spike = 0;
-        while (!lines.get(spike).contains(" spike ")) {
+        while (!lines.get(spike).matches(".* spike \\d+\\.\\dms \\(entities \\d+\\.\\d\\), \\d+ samples:")) {
             spike++;
         }
-        assertTrue(lines.get(spike).matches(".* spike \\d+\\.\\dms \\(entities \\d+\\.\\d\\), \\d+ samples:"), lines.get(spike));
         assertTrue(lines.get(spike + 1).matches("  \\d+x entities: java\\.lang\\.Thread\\.sleep.*"
                 + " < dev\\.overdrive\\.profiler\\.FrameProfilerTest\\.publishesTheLongestFrameWithItsSlowestEntity.*"),
                 lines.get(spike + 1));
+    }
+
+    /** The frame in which a world is entered starts on a menu, where nothing is measured, and is often the longest. */
+    @Test
+    void samplesTheFrameThatEntersAWorld() throws Exception {
+        FrameProfiler.frameStart(false);
+        FrameProfiler.frameStart(false);
+        FrameProfiler.begin(Section.PACKETS);
+        Thread.sleep(60);
+        FrameProfiler.end(Section.PACKETS);
+        FrameProfiler.frameStart(true);
+
+        Path log = FabricLoader.getInstance().getGameDir().resolve("logs").resolve("overdrive-profile.log");
+        String found = null;
+        for (int tries = 0; tries < 50 && found == null; tries++) {
+            Thread.sleep(20);
+            List<String> lines = Files.readAllLines(log);
+            for (int i = 0; i + 1 < lines.size(); i++) {
+                if (lines.get(i).matches(".* spike \\d+\\.\\dms \\(packets \\d+\\.\\d.*")) {
+                    found = lines.get(i + 1);
+                }
+            }
+        }
+        assertNotNull(found, "no spike block for the frame that entered the world");
+        assertTrue(found.matches("  \\d+x packets: java\\.lang\\.Thread\\.sleep.*"), found);
     }
 }
